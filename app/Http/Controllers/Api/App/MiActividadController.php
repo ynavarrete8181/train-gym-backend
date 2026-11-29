@@ -34,20 +34,6 @@ class MiActividadController extends Controller
         return response()->json(['data' => $datos]);
     }
 
-    public function fichas(Request $request): JsonResponse
-    {
-        $id = $this->deportistaId($request);
-        $evaluaciones = $id ? DB::table('entrenamiento.progresos_corporales')->where('cliente_id', $id)->orderByDesc('fecha_registro')->get()->map(fn ($p) => [
-            'id' => $p->id, 'fecha_ficha' => $p->fecha_registro, 'fecha_registro' => $p->fecha_registro,
-            'peso_kg' => (float) $p->peso_kg, 'talla_cm' => (float) $p->talla_cm, 'cintura_cm' => (float) $p->cintura_cm,
-            'grasa_corporal_pct' => (float) $p->grasa_corporal_pct, 'masa_magra_kg' => (float) $p->masa_magra_kg,
-            'imc' => (float) $p->imc, 'cintura_altura' => $p->talla_cm ? round((float) $p->cintura_cm / (float) $p->talla_cm, 3) : null,
-            'objetivo' => $p->objetivo, 'observaciones' => $p->observaciones, 'estado' => 'COMPLETADA',
-        ])->values() : collect();
-
-        return response()->json(['data' => ['ficha' => $evaluaciones->first(), 'evaluaciones' => $evaluaciones]]);
-    }
-
     public function progreso(Request $request): JsonResponse
     {
         $id = $this->deportistaId($request);

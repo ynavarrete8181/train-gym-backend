@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Controllers\Api\Gimnasio\Reportes\ClientesReporteControlador;
+use App\Http\Controllers\Api\Clientes\Web\ClientesReporteControlador;
 use Illuminate\Support\Facades\Route;
 
 // Reportes del módulo Gimnasio (dentro del prefijo /gimnasio).

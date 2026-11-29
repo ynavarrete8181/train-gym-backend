@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Clientes\Web;
 
 use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;
@@ -36,14 +36,7 @@ class ValoracionDeportistaControlador extends Controller
     {
         $this->autorizar($request,$id);
         $seccion = $request->validate(['seccion'=>['required',Rule::in(self::SECCIONES)]])['seccion'];
-        $registros = DB::table('clientes.valoracion_registros')
-            ->where('deportista_id',$id)->where('seccion',$seccion)
-            ->when(! $request->boolean('incluir_inactivos'), fn ($q) => $q->where('estado','ACTIVO'))
-            ->orderByDesc('fecha_registro')->orderByDesc('id')->limit(150)->get()
-            ->map(function ($registro) {
-                $registro->datos = json_decode($registro->datos ?: '{}',true);
-                return $registro;
-            });
+        $registros = app(\App\Services\Clientes\ValoracionServicio::class)->historial($id, $seccion, $request->boolean('incluir_inactivos'));
         return ApiResponse::exito('Historial consultado.',$registros);
     }
 
@@ -405,7 +398,7 @@ class ValoracionDeportistaControlador extends Controller
     public function controles(Request $request)
     {
         $rol = DB::table('seguridad.cpu_userrole')->where('id_userrole',$request->user()->usr_tipo)->value('role');
-        abort_unless($rol==='ADMINISTRADOR',403);
+        abort_unless(in_array($rol, ['ROOT', 'SUPERADMINISTRADOR', 'ADMINISTRADOR'], true), 403);
         $dias = min(90,max(0,(int)$request->query('dias',7)));
         $items = DB::table('clientes.valoracion_controles as c')
             ->join('clientes.valoracion_registros as r','r.id','=','c.registro_origen_id')

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Clientes;
 
 use Illuminate\Support\Facades\DB;
 

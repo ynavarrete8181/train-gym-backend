@@ -1,8 +1,8 @@
 <?php
 
-namespace App\Services\Gimnasio\Reportes\Exportaciones;
+namespace App\Services\Clientes\Reportes\Exportaciones;
 
-use App\Services\Gimnasio\Reportes\ClientesReporteServicio;
+use App\Services\Clientes\Reportes\ClientesReporteServicio;
 use App\Services\Reportes\Documentos\RecopilaReportePaginadoServicio;
 use App\Services\Reportes\Documentos\ReporteExcelDocumentoServicio;
 use Symfony\Component\HttpFoundation\StreamedResponse;

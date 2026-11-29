@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Clientes\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\TutorServicio;
+use App\Services\Clientes\TutorServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 

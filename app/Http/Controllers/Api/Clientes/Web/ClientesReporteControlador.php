@@ -1,10 +1,10 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio\Reportes;
+namespace App\Http\Controllers\Api\Clientes\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\Reportes\ClientesReporteServicio;
-use App\Services\Gimnasio\Reportes\Exportaciones\ClientesReporteExportacionServicio;
+use App\Services\Clientes\Reportes\ClientesReporteServicio;
+use App\Services\Clientes\Reportes\Exportaciones\ClientesReporteExportacionServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 

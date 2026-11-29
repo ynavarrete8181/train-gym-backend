@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio\Reportes;
+namespace App\Services\Clientes\Reportes;
 
 use App\Services\Seguridad\AlcanceOperativoService;
 use App\Services\Ventas\Reportes\FiltraColumnasReporte;

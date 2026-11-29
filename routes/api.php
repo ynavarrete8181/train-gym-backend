@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\App\MisFacturasController;
 use App\Http\Controllers\Api\Membresias\App\MisMembresiasController;
 use App\Http\Controllers\Api\App\MisNotificacionesController;
 use App\Http\Controllers\Api\Agenda\App\MisReservasController;
+use App\Http\Controllers\Api\Clientes\App\MisFichasController;
 use App\Http\Controllers\Api\Membresias\App\PlanesDisponiblesController;
 use App\Http\Controllers\Api\App\RmTemporalController;
 use App\Http\Controllers\Api\App\TiendaProductosController;
@@ -59,9 +60,10 @@ Route::middleware('base.auth')
 
 Route::middleware('base.auth')->controller(MiActividadController::class)->group(function (): void {
     Route::get('app/rms', 'rms')->name('app.rms');
-    Route::get('app/fichas', 'fichas')->name('app.fichas');
     Route::get('app/progreso', 'progreso')->name('app.progreso');
 });
+
+Route::middleware('base.auth')->get('app/fichas', [MisFichasController::class, 'fichas'])->name('app.fichas');
 
 Route::middleware('base.auth')->get('app/portal', MiPortalController::class)->name('app.portal');
 

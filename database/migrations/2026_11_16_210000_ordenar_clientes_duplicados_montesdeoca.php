@@ -2,9 +2,9 @@
 
 use App\Services\Auditoria\AuditoriaServicio;
 use App\Services\CuentasCobrar\CarteraServicio;
-use App\Services\Gimnasio\CodigoClienteServicio;
+use App\Services\Clientes\CodigoClienteServicio;
 use App\Services\Membresias\ContratoMembresiaServicio;
-use App\Services\Gimnasio\DeportistaServicio;
+use App\Services\Clientes\DeportistaServicio;
 use App\Services\Membresias\DescuentoDeportistaServicio;
 use App\Services\Membresias\EmisionCuotasServicio;
 use App\Services\Membresias\HistorialComercialMembresiaServicio;

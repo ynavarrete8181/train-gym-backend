@@ -49,7 +49,7 @@ class MiPortalController extends Controller
                 ->where('activo', true)->orderBy('dia_semana')->orderBy('hora_inicio')->get(['dia_semana', 'hora_inicio', 'hora_fin']);
         }
 
-        $controles = DB::table('entrenamiento.progresos_corporales')->where('cliente_id', $id)->orderBy('fecha_registro')->get();
+        $controles = app(\App\Services\Clientes\ValoracionServicio::class)->controlesCorporales($id);
         $primero = $controles->first();
         $ultimo = $controles->last();
         $rm = DB::table('entrenamiento.rm_registros as r')->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')

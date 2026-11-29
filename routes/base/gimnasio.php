@@ -1,11 +1,11 @@
 <?php
 
-use App\Http\Controllers\Api\Gimnasio\DeportistaControlador;
-use App\Http\Controllers\Api\Gimnasio\TutorControlador;
+use App\Http\Controllers\Api\Clientes\Web\DeportistaControlador;
+use App\Http\Controllers\Api\Clientes\Web\TutorControlador;
 use App\Http\Controllers\Api\Geografia\CatalogoGeograficoController;
-use App\Http\Controllers\Api\Gimnasio\FichaInicialControlador;
-use App\Http\Controllers\Api\Gimnasio\ValoracionDeportistaControlador;
-use App\Http\Controllers\Api\Gimnasio\FotografiaValoracionControlador;
+use App\Http\Controllers\Api\Clientes\Web\FichaInicialControlador;
+use App\Http\Controllers\Api\Clientes\Web\ValoracionDeportistaControlador;
+use App\Http\Controllers\Api\Clientes\Web\FotografiaValoracionControlador;
 use App\Http\Controllers\Api\Membresias\Web\MembresiaControlador;
 use App\Http\Controllers\Api\Membresias\Web\CicloVidaMembresiaControlador;
 use App\Http\Controllers\Api\Membresias\Web\MotivoCicloVidaControlador;
@@ -14,7 +14,7 @@ use App\Http\Controllers\Api\Membresias\Web\PlanControlador;
 use App\Http\Controllers\Api\Gimnasio\EntrenadorControlador;
 use App\Http\Controllers\Api\Gimnasio\HorarioEntrenadorControlador;
 use App\Http\Controllers\Api\Gimnasio\AsignacionEntrenadorClienteControlador;
-use App\Http\Controllers\Api\Gimnasio\ClienteCatalogoControlador;
+use App\Http\Controllers\Api\Clientes\Web\ClienteCatalogoControlador;
 use App\Http\Controllers\Api\Gimnasio\MiTrabajoEntrenadorControlador;
 use App\Http\Controllers\Api\Agenda\Web\CatalogoServicioControlador;
 use App\Http\Controllers\Api\Agenda\Web\HorarioControlador;

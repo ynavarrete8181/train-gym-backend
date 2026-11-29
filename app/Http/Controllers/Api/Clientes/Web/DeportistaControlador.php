@@ -1,10 +1,10 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Clientes\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\DeportistaServicio;
-use App\Services\Gimnasio\TutorServicio;
+use App\Services\Clientes\DeportistaServicio;
+use App\Services\Clientes\TutorServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -171,7 +171,7 @@ class DeportistaControlador extends Controller
         if (! $request->boolean('confirmar_duplicado')) {
             $this->avisarPosibleDuplicado(trim(($validados['persona']['nombres'] ?? '') . ' ' . ($validados['persona']['apellidos'] ?? '')));
         }
-        $validados['codigo_deportista'] = app(\App\Services\Gimnasio\CodigoClienteServicio::class)->generar();
+        $validados['codigo_deportista'] = app(\App\Services\Clientes\CodigoClienteServicio::class)->generar();
 
         if (! empty($validados['usuario_id'])) {
             $this->validarRolDeportista((int) $validados['usuario_id']);

@@ -1,8 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Entrenamiento\App;
 
 use App\Http\Controllers\Controller;
+use App\Services\Entrenamiento\EntrenamientoServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -62,16 +63,9 @@ class MiRutinaController extends Controller
         $dia = $datos['dia'] ?? mb_strtoupper(now()->locale('es')->isoFormat('dddd'));
         $dia = strtr($dia, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
 
-        $ultimosRm = DB::table('entrenamiento.rm_registros as rm')
-            ->where('rm.cliente_id', $deportista->id)
-            ->whereIn('rm.id', function ($query) use ($deportista): void {
-                $query->from('entrenamiento.rm_registros')
-                    ->selectRaw('MAX(id)')
-                    ->where('cliente_id', $deportista->id)
-                    ->groupBy('ejercicio_id');
-            })
-            ->get(['rm.ejercicio_id', 'rm.rm_estimado', 'rm.fecha_registro'])
-            ->keyBy('ejercicio_id');
+        // Misma regla de "último RM" que la pizarra del entrenador.
+        $entrenamiento = app(EntrenamientoServicio::class);
+        $ultimosRm = $entrenamiento->ultimosRmPorEjercicio((int) $deportista->id);
 
         $ejercicios = DB::table('entrenamiento.rutinas as r')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')
@@ -86,16 +80,14 @@ class MiRutinaController extends Controller
                 'r.descanso_segundos', 'r.notas',
                 'e.id as ejercicio_id', 'e.nombre', 'e.grupo_muscular',
                 'e.equipamiento', 'e.instrucciones', 'e.url_recurso', 'e.video_path',
-            ])->map(function ($r) use ($ultimosRm): array {
+            ])->map(function ($r) use ($ultimosRm, $entrenamiento): array {
                 $rm = $ultimosRm->get($r->ejercicio_id);
                 $porcentaje = $r->tipo_carga === 'PORCENTAJE_RM' ? (float) $r->carga_objetivo : null;
                 $seriesPlanificadas = DB::table('entrenamiento.rutina_series')
                     ->where('rutina_id', $r->id)->orderBy('numero_serie')->get()
-                    ->map(function ($serie) use ($rm): array {
+                    ->map(function ($serie) use ($rm, $entrenamiento): array {
                         $porcentajeSerie = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
-                        $kg = $serie->tipo_carga === 'PORCENTAJE_RM' && $rm && $porcentajeSerie !== null
-                            ? round(((float) $rm->rm_estimado * $porcentajeSerie) / 100, 2)
-                            : ($serie->carga_fija !== null ? (float) $serie->carga_fija : null);
+                        $kg = $entrenamiento->cargaSerie($serie, $rm ? (float) $rm->rm_estimado : null);
 
                         return [
                             'numero_serie' => (int) $serie->numero_serie,

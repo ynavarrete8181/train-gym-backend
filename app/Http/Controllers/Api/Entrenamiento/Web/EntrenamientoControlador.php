@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Entrenamiento;
+namespace App\Http\Controllers\Api\Entrenamiento\Web;
 
 use App\Http\Controllers\Controller;
 use App\Services\Entrenamiento\EntrenamientoServicio;

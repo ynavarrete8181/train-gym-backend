@@ -1,8 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Entrenamiento\App;
 
 use App\Http\Controllers\Controller;
+use App\Services\Entrenamiento\EntrenamientoServicio;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,11 +48,8 @@ class RmTemporalController extends Controller
         ]);
 
         $rutina = $this->rutinaPropia($request, (int) $datos['plan_id'], (int) $datos['plan_ejercicio_id']);
-        $rm = DB::table('entrenamiento.rm_registros')
-            ->where('cliente_id', $rutina->cliente_id)
-            ->where('ejercicio_id', $rutina->ejercicio_id)
-            ->orderByDesc('id')
-            ->value('rm_estimado');
+        // Misma regla de "último RM" que la pizarra del entrenador y Mi rutina.
+        $rm = app(EntrenamientoServicio::class)->ultimosRmPorEjercicio((int) $rutina->cliente_id)->get($rutina->ejercicio_id)?->rm_estimado;
 
         return response()->json([
             'message' => 'Se restableció el RM registrado.',
@@ -100,9 +98,7 @@ class RmTemporalController extends Controller
 
         return $filas->map(function (object $serie) use ($rm, $origen): array {
             $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
-            $kg = $serie->tipo_carga === 'PORCENTAJE_RM' && $rm !== null && $porcentaje !== null
-                ? round(($rm * $porcentaje) / 100, 2)
-                : ($serie->carga_fija !== null ? (float) $serie->carga_fija : null);
+            $kg = app(EntrenamientoServicio::class)->cargaSerie($serie, $rm);
             $lb = $kg !== null ? round($kg * self::KG_A_LB, 2) : null;
 
             return [

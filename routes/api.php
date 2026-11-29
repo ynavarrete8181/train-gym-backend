@@ -1,18 +1,18 @@
 <?php
 
 use App\Http\Controllers\Api\App\DashboardDeportistaController;
-use App\Http\Controllers\Api\App\EjercicioDetalleController;
+use App\Http\Controllers\Api\Entrenamiento\App\EjercicioDetalleController;
 use App\Http\Controllers\Api\App\MiAccesoController;
-use App\Http\Controllers\Api\App\MiActividadController;
+use App\Http\Controllers\Api\Entrenamiento\App\MiActividadController;
 use App\Http\Controllers\Api\App\MiPortalController;
-use App\Http\Controllers\Api\App\MiRutinaController;
+use App\Http\Controllers\Api\Entrenamiento\App\MiRutinaController;
 use App\Http\Controllers\Api\App\MisFacturasController;
 use App\Http\Controllers\Api\Membresias\App\MisMembresiasController;
 use App\Http\Controllers\Api\App\MisNotificacionesController;
 use App\Http\Controllers\Api\Agenda\App\MisReservasController;
 use App\Http\Controllers\Api\Clientes\App\MisFichasController;
 use App\Http\Controllers\Api\Membresias\App\PlanesDisponiblesController;
-use App\Http\Controllers\Api\App\RmTemporalController;
+use App\Http\Controllers\Api\Entrenamiento\App\RmTemporalController;
 use App\Http\Controllers\Api\App\TiendaProductosController;
 use App\Http\Controllers\Api\Auth\CambiarClaveTemporalController;
 use App\Http\Controllers\Api\Notificaciones\DispositivoPushController;

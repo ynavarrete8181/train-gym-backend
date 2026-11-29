@@ -1,12 +1,15 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Agenda;
 
 use App\Services\Concerns\RegistraAuditoria;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-class AgendaConfiguracionServicio
+/**
+ * Jornadas, recesos y asignaciones de horario de entrenadores.
+ */
+class JornadaServicio
 {
     use RegistraAuditoria;
 
@@ -42,8 +45,17 @@ class AgendaConfiguracionServicio
             });
         }
 
-        if (array_key_exists('estado', $filtros) && $filtros['estado'] !== '' && $filtros['estado'] !== null) {
-            $query->where('j.activo', filter_var($filtros['estado'], FILTER_VALIDATE_BOOLEAN));
+        $this->aplicarEstado($query, 'j.activo', $filtros['estado'] ?? null);
+
+        // Filtros por columna (tipo Excel).
+        $nombres = array_values(array_filter((array) ($filtros['nombre'] ?? [])));
+        if ($nombres) {
+            $query->whereIn('j.nombre', $nombres);
+        }
+        $dias = array_values(array_filter((array) ($filtros['dia'] ?? [])));
+        if ($dias) {
+            $query->whereExists(fn ($q) => $q->selectRaw('1')->from('agenda.jornada_detalles as d')
+                ->whereColumn('d.jornada_id', 'j.id')->where('d.activo', true)->whereIn('d.dia_semana', $dias));
         }
 
         $paginador = $query
@@ -142,8 +154,12 @@ class AgendaConfiguracionServicio
             });
         }
 
-        if (array_key_exists('estado', $filtros) && $filtros['estado'] !== '' && $filtros['estado'] !== null) {
-            $query->where('activo', filter_var($filtros['estado'], FILTER_VALIDATE_BOOLEAN));
+        $this->aplicarEstado($query, 'activo', $filtros['estado'] ?? null);
+        foreach (['nombre' => 'nombre', 'tipo' => 'tipo'] as $clave => $columna) {
+            $valores = array_values(array_filter((array) ($filtros[$clave] ?? [])));
+            if ($valores) {
+                $query->whereIn($columna, $valores);
+            }
         }
 
         return $query
@@ -414,5 +430,25 @@ class AgendaConfiguracionServicio
         unset($fila->dias_text);
 
         return $fila;
+    }
+
+    /** Valores para los filtros por columna de Jornadas y Recesos. */
+    public function opcionesFiltro(): array
+    {
+        return [
+            'nombre' => DB::table('agenda.jornadas')->orderBy('nombre')->distinct()->pluck('nombre')->values(),
+            'receso' => DB::table('agenda.recesos')->orderBy('nombre')->distinct()->pluck('nombre')->values(),
+            'tipo_receso' => DB::table('agenda.recesos')->whereNotNull('tipo')->orderBy('tipo')->distinct()->pluck('tipo')->values(),
+        ];
+    }
+
+    /** Estado activo/inactivo: acepta un valor o la lista del filtro tipo Excel. */
+    private function aplicarEstado($query, string $columna, mixed $valor): void
+    {
+        $valores = collect((array) $valor)->filter(fn ($v) => $v !== '' && $v !== null)
+            ->map(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE))->filter(fn ($v) => $v !== null)->unique()->values();
+        if ($valores->isNotEmpty()) {
+            $query->whereIn($columna, $valores->all());
+        }
     }
 }

@@ -107,6 +107,10 @@ class MisMembresiasController extends Controller
                 'fecha_fin' => $m->fecha_fin,
                 'fecha_fin_original' => $fechaFinOriginal,
                 'fecha_fin_vigente' => $m->fecha_fin,
+                // Vigencia del pase diario asignada por el administrador.
+                'vigencia_inicio' => $m->vigencia_inicio ?? null,
+                'vigencia_fin' => $m->vigencia_fin ?? null,
+                'estado_presentacion' => $this->estadoPresentacion($m, $renovacionImpaga, $hoy),
                 'total_pagado_confirmado' => $pagadoConfirmado,
                 'saldo_ventas_emitidas' => $saldoEmitido,
                 'periodos_renovados' => $periodosRenovados,
@@ -149,5 +153,43 @@ class MisMembresiasController extends Controller
         })->filter()->values()->all();
 
         return ApiResponse::exito('Asignaciones de membresía consultadas.', $datos);
+    }
+
+    /**
+     * Estado que ve el cliente, con la misma regla de la web
+     * (train-gym-web/src/features/gimnasio/components/estadoMembresia.js):
+     * el pase diario se vende por día, así que fuera de su día de uso se
+     * muestra "Disponible" mientras dure la vigencia que asignó el administrador.
+     *
+     * @return array{codigo: string, label: string}
+     */
+    private function estadoPresentacion(object $m, bool $renovacionImpaga, string $hoy): array
+    {
+        $etiquetas = [
+            'PENDIENTE_PAGO' => 'Pendiente de pago', 'ACTIVA' => 'Activa', 'CONGELADA' => 'Congelada',
+            'VENCIDA' => 'Vencida', 'CANCELADA' => 'Cancelada',
+        ];
+        $estado = strtoupper((string) $m->estado);
+        $consulta = $renovacionImpaga && $estado === 'ACTIVA' ? 'PENDIENTE_PAGO' : $estado;
+        $normal = ['codigo' => $consulta, 'label' => $etiquetas[$consulta] ?? $consulta];
+
+        if ($m->tipo_producto !== 'PASE_DIARIO' || in_array($estado, ['CANCELADA', 'CONGELADA'], true)) {
+            return $normal;
+        }
+
+        $vigenciaFin = $m->vigencia_fin ? substr((string) $m->vigencia_fin, 0, 10) : null;
+        if ($vigenciaFin && $vigenciaFin < $hoy) {
+            return ['codigo' => 'VIGENCIA_TERMINADA', 'label' => 'Vigencia terminada'];
+        }
+        $inicio = substr((string) $m->fecha_inicio, 0, 10);
+        $fin = substr((string) $m->fecha_fin, 0, 10);
+        if ($estado === 'ACTIVA' && $inicio <= $hoy && $fin >= $hoy) {
+            return ['codigo' => 'VIGENTE_HOY', 'label' => 'Vigente hoy'];
+        }
+        if ($estado === 'PENDIENTE_PAGO' && $fin >= $hoy) {
+            return $normal;
+        }
+
+        return ['codigo' => 'DISPONIBLE', 'label' => 'Disponible'];
     }
 }

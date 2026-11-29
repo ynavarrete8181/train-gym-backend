@@ -1,77 +1,17 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Agenda;
 
 use App\Services\Concerns\RegistraAuditoria;
+use App\Services\Concerns\FiltraConsultas;
 use Illuminate\Support\Facades\DB;
 
-class ServicioAgendaServicio
+/**
+ * Horarios de servicio: bloque (cabecera) y combinaciones por sede, día, hora y cupo.
+ */
+class HorarioServicio
 {
-    use RegistraAuditoria;
-
-    public function listarCategorias(array $filtros)
-    {
-        $query = DB::table('servicios.categorias_servicio');
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['nombre', 'descripcion']);
-        $this->filtrarTexto($query, 'nombre', $filtros['nombre'] ?? null);
-        $this->filtrarBooleano($query, 'activo', $filtros['estado'] ?? null);
-
-        return $query->orderBy('nombre')->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
-    }
-
-    public function guardarCategoria(array $datos, ?int $id = null): object
-    {
-        $antes = $id ? DB::table('servicios.categorias_servicio')->where('id', $id)->first() : null;
-        $datos['updated_at'] = now();
-        if ($id) {
-            DB::table('servicios.categorias_servicio')->where('id', $id)->update($datos);
-            $despues = DB::table('servicios.categorias_servicio')->where('id', $id)->first();
-            $this->auditar('gimnasio', 'ACTUALIZAR', 'servicios.categorias_servicio', $id, $antes, $despues);
-            return $despues;
-        }
-
-        $datos['created_at'] = now();
-        $id = DB::table('servicios.categorias_servicio')->insertGetId($datos);
-        $despues = DB::table('servicios.categorias_servicio')->where('id', $id)->first();
-        $this->auditar('gimnasio', 'CREAR', 'servicios.categorias_servicio', $id, null, $despues);
-        return $despues;
-    }
-
-    public function listarServicios(array $filtros)
-    {
-        $query = DB::table('servicios.servicios')
-            ->leftJoin('servicios.categorias_servicio', 'servicios.servicios.categoria_id', '=', 'servicios.categorias_servicio.id')
-            ->select(
-                'servicios.servicios.*',
-                'servicios.categorias_servicio.nombre as categoria_nombre'
-            );
-
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['servicios.servicios.nombre', 'servicios.servicios.descripcion', 'servicios.categorias_servicio.nombre']);
-        $this->filtrarTexto($query, 'servicios.servicios.nombre', $filtros['nombre'] ?? null);
-        $this->filtrarTexto($query, 'servicios.categorias_servicio.nombre', $filtros['categoria'] ?? null);
-        $this->filtrarBooleano($query, 'servicios.servicios.activo', $filtros['estado'] ?? null);
-
-        return $query->orderBy('servicios.categorias_servicio.nombre')->orderBy('servicios.servicios.nombre')
-            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
-    }
-
-    public function guardarServicio(array $datos, ?int $id = null): object
-    {
-        $antes = $id ? DB::table('servicios.servicios')->where('id', $id)->first() : null;
-        $datos['updated_at'] = now();
-        if ($id) {
-            DB::table('servicios.servicios')->where('id', $id)->update($datos);
-            $despues = $this->obtenerServicio($id);
-            $this->auditar('gimnasio', 'ACTUALIZAR', 'servicios.servicios', $id, $antes, $despues);
-            return $despues;
-        }
-
-        $datos['created_at'] = now();
-        $id = DB::table('servicios.servicios')->insertGetId($datos);
-        $despues = $this->obtenerServicio($id);
-        $this->auditar('gimnasio', 'CREAR', 'servicios.servicios', $id, null, $despues);
-        return $despues;
-    }
+    use RegistraAuditoria, FiltraConsultas;
 
     public function listarHorarios(array $filtros)
     {
@@ -86,6 +26,9 @@ class ServicioAgendaServicio
             ->select(
                 'agenda.horario_bloques.*',
                 'servicios.servicios.nombre as servicio_nombre',
+                'servicios.servicios.requiere_reserva',
+                DB::raw('MAX(horarios.entrenador_id) as entrenador_id'),
+                DB::raw("(SELECT COALESCE(u.name, CONCAT_WS(' ', u.nombres, u.apellidos)) FROM entrenamiento.entrenadores e JOIN seguridad.users u ON u.id = e.usuario_id WHERE e.id = MAX(horarios.entrenador_id)) as entrenador_nombre"),
                 DB::raw('MIN(horarios.hora_inicio) as hora_inicio'),
                 DB::raw('MAX(horarios.hora_fin) as hora_fin'),
                 DB::raw('MAX(horarios.capacidad) as capacidad'),
@@ -101,8 +44,22 @@ class ServicioAgendaServicio
         $this->filtrarTexto($query, 'horarios.dia_semana', $filtros['dia'] ?? null);
         $this->filtrarBooleano($query, 'agenda.horario_bloques.activo', $filtros['estado'] ?? null);
 
+        // Filtro por entrenador a cargo (nombres; "Sin entrenador" = turnos libres).
+        $entrenadores = array_values(array_filter((array) ($filtros['entrenador'] ?? [])));
+        if ($entrenadores) {
+            $sin = in_array('Sin entrenador', $entrenadores, true);
+            $ids = DB::table('entrenamiento.entrenadores as e')->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
+                ->whereIn(DB::raw("COALESCE(u.name, CONCAT_WS(' ', u.nombres, u.apellidos))"), $entrenadores)->pluck('e.id')->all();
+            $query->where(function ($q) use ($ids, $sin): void {
+                $q->whereIn('horarios.entrenador_id', $ids ?: [0]);
+                if ($sin) {
+                    $q->orWhereNull('horarios.entrenador_id');
+                }
+            });
+        }
+
         $paginador = $query
-            ->groupBy('agenda.horario_bloques.id', 'servicios.servicios.nombre')
+            ->groupBy('agenda.horario_bloques.id', 'servicios.servicios.nombre', 'servicios.servicios.requiere_reserva')
             ->orderBy('agenda.horario_bloques.nombre')
             ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
 
@@ -176,7 +133,7 @@ class ServicioAgendaServicio
                         'nombre' => $datos['nombre'] ?? null,
                         'servicio_id' => $datos['servicio_id'],
                         'sede_id' => (int) $sedeId,
-                        'entrenador_id' => null,
+                        'entrenador_id' => $datos['entrenador_id'] ?? null,
                         'dia_semana' => $diaSemana,
                         'hora_inicio' => $datos['hora_inicio'],
                         'hora_fin' => $datos['hora_fin'],
@@ -200,6 +157,8 @@ class ServicioAgendaServicio
                             ->update(['activo' => false, 'updated_at' => now()]);
                     }
                 });
+
+            $this->sincronizarEntrenador($bloqueId, isset($datos['entrenador_id']) ? (int) $datos['entrenador_id'] : null);
 
             $bloqueDespues = $this->obtenerHorarioBloque($bloqueId);
             $this->auditar('gimnasio', $id ? 'ACTUALIZAR' : 'CREAR', 'agenda.horario_bloques', $bloqueId, null, $bloqueDespues);
@@ -297,70 +256,6 @@ class ServicioAgendaServicio
         return $this->obtenerHorario($id);
     }
 
-    public function listarReservasDia(array $filtros)
-    {
-        $query = DB::table('agenda.reservas_dia')
-            ->join('clientes.deportistas', 'agenda.reservas_dia.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->join('servicios.servicios', 'agenda.reservas_dia.servicio_id', '=', 'servicios.servicios.id')
-            ->leftJoin('institucional.sedes', 'agenda.reservas_dia.sede_id', '=', 'institucional.sedes.id_sede')
-            ->select(
-                'agenda.reservas_dia.*',
-                'clientes.name as cliente_nombre',
-                'clientes.deportistas.codigo_deportista',
-                'servicios.servicios.nombre as servicio_nombre',
-                'institucional.sedes.nombre as sede_nombre'
-            );
-
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['clientes.name', 'clientes.deportistas.codigo_deportista', 'servicios.servicios.nombre', 'institucional.sedes.nombre', 'agenda.reservas_dia.estado']);
-        $this->filtrarTexto($query, 'clientes.name', $filtros['cliente'] ?? null);
-        $this->filtrarTexto($query, 'servicios.servicios.nombre', $filtros['servicio'] ?? null);
-        $this->filtrarTexto($query, 'agenda.reservas_dia.estado', $filtros['estado'] ?? null);
-
-        if (! empty($filtros['fecha'])) {
-            $query->whereDate('agenda.reservas_dia.fecha', $filtros['fecha']);
-        }
-
-        return $query->orderByDesc('agenda.reservas_dia.fecha')->orderBy('agenda.reservas_dia.hora_inicio')
-            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
-    }
-
-    public function guardarReservaDia(array $datos, ?int $id = null): object
-    {
-        $antes = $id ? DB::table('agenda.reservas_dia')->where('id', $id)->first() : null;
-        $datos['updated_at'] = now();
-        if ($id) {
-            DB::table('agenda.reservas_dia')->where('id', $id)->update($datos);
-            $despues = $this->obtenerReservaDia($id);
-            $this->auditar('gimnasio', 'ACTUALIZAR', 'agenda.reservas_dia', $id, $antes, $despues);
-            return $despues;
-        }
-
-        $datos['created_at'] = now();
-        $id = DB::table('agenda.reservas_dia')->insertGetId($datos);
-        $despues = $this->obtenerReservaDia($id);
-        $this->auditar('gimnasio', 'CREAR', 'agenda.reservas_dia', $id, null, $despues);
-        return $despues;
-    }
-
-    public function opcionesFiltro(): array
-    {
-        return [
-            'categorias' => DB::table('servicios.categorias_servicio')->where('activo', true)->orderBy('nombre')->get(),
-            'servicios' => DB::table('servicios.servicios')->where('activo', true)->orderBy('nombre')->get(),
-            'sedes' => DB::table('institucional.sedes')->where('activo', true)->orderBy('nombre')->get(['id_sede as id', 'nombre']),
-        ];
-    }
-
-    private function obtenerServicio(int $id): object
-    {
-        return DB::table('servicios.servicios')
-            ->leftJoin('servicios.categorias_servicio', 'servicios.servicios.categoria_id', '=', 'servicios.categorias_servicio.id')
-            ->select('servicios.servicios.*', 'servicios.categorias_servicio.nombre as categoria_nombre')
-            ->where('servicios.servicios.id', $id)
-            ->first();
-    }
-
     private function obtenerHorario(int $id): object
     {
         return DB::table('agenda.horarios_servicio')
@@ -394,63 +289,75 @@ class ServicioAgendaServicio
         $bloque->hora_fin = optional($detalles->first())->hora_fin;
         $bloque->capacidad = optional($detalles->first())->capacidad;
         $bloque->total_detalles = $detalles->count();
+        $bloque->entrenador_id = optional($detalles->first())->entrenador_id;
+        $bloque->entrenador_nombre = $bloque->entrenador_id ? $this->nombreEntrenador((int) $bloque->entrenador_id) : null;
 
         return $bloque;
     }
 
-    private function obtenerReservaDia(int $id): object
+    /**
+     * Entrenadores activos cuyo horario vigente (Equipo → Entrenadores) cubre
+     * ese rango de horas, en esa sede, todos los días indicados.
+     */
+    public function entrenadoresQueCubren(int $sedeId, array $dias, string $horaInicio, string $horaFin): array
     {
-        return DB::table('agenda.reservas_dia')
-            ->join('clientes.deportistas', 'agenda.reservas_dia.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->join('servicios.servicios', 'agenda.reservas_dia.servicio_id', '=', 'servicios.servicios.id')
-            ->leftJoin('institucional.sedes', 'agenda.reservas_dia.sede_id', '=', 'institucional.sedes.id_sede')
-            ->select('agenda.reservas_dia.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'servicios.servicios.nombre as servicio_nombre', 'institucional.sedes.nombre as sede_nombre')
-            ->where('agenda.reservas_dia.id', $id)
-            ->first();
+        $hoy = now('America/Guayaquil')->toDateString();
+        $dias = array_values(array_unique($dias));
+
+        return DB::table('entrenamiento.entrenadores as e')
+            ->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
+            ->where('e.estado', 'ACTIVO')
+            ->whereRaw('(
+                SELECT COUNT(DISTINCT f.dia_semana)
+                FROM agenda.entrenador_horarios eh
+                JOIN agenda.entrenador_horario_franjas f ON f.entrenador_horario_id = eh.id AND f.activo
+                WHERE eh.entrenador_id = e.id AND eh.activo
+                  AND eh.fecha_inicio <= ? AND (eh.fecha_fin IS NULL OR eh.fecha_fin >= ?)
+                  AND f.sede_id = ? AND f.dia_semana = ANY(?)
+                  AND f.hora_inicio <= ? AND f.hora_fin >= ?
+            ) = ?', [$hoy, $hoy, $sedeId, '{'.implode(',', $dias).'}', $horaInicio, $horaFin, count($dias)])
+            ->orderBy('u.name')
+            ->get(['e.id', DB::raw("COALESCE(u.name, CONCAT_WS(' ', u.nombres, u.apellidos)) as nombre")])
+            ->map(fn ($x) => ['id' => (int) $x->id, 'nombre' => $x->nombre])
+            ->all();
     }
 
-    private function buscar($query, ?string $busqueda, array $columnas): void
+    /** Lanza error si el entrenador no trabaja ese horario según su horario de Equipo. */
+    public function validarEntrenador(int $entrenadorId, int $sedeId, array $dias, string $horaInicio, string $horaFin): void
     {
-        if (empty($busqueda)) {
-            return;
+        $cubren = collect($this->entrenadoresQueCubren($sedeId, $dias, $horaInicio, $horaFin))->pluck('id');
+        if (! $cubren->contains($entrenadorId)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'entrenador_id' => 'El entrenador no trabaja todos esos días de '.substr($horaInicio, 0, 5).' a '.substr($horaFin, 0, 5)
+                    .' en esta sede según su horario (Equipo → Entrenadores). Ajuste su horario o elija otro entrenador.',
+            ]);
         }
+    }
 
-        $texto = mb_strtolower($busqueda);
-        $query->where(function ($q) use ($columnas, $texto): void {
-            foreach ($columnas as $columna) {
-                $q->orWhereRaw("LOWER({$columna}) LIKE ?", ["%{$texto}%"]);
+    /**
+     * Deja al entrenador elegido como responsable del turno (horario_entrenadores),
+     * reutilizando las reglas de Equipo → Entrenadores (no puede tener dos turnos
+     * que se crucen). Quita a los que estaban antes.
+     */
+    private function sincronizarEntrenador(int $bloqueId, ?int $entrenadorId): void
+    {
+        $equipo = app(\App\Services\Gimnasio\EntrenadorServicio::class);
+        $actuales = DB::table('agenda.horario_entrenadores')
+            ->where('horario_bloque_id', $bloqueId)->where('activo', true)->pluck('entrenador_id')->map(fn ($v) => (int) $v);
+
+        foreach ($actuales as $actual) {
+            if ($actual !== $entrenadorId) {
+                $equipo->quitarHorario($actual, $bloqueId);
             }
-        });
+        }
+        if ($entrenadorId && ! $actuales->contains($entrenadorId)) {
+            $equipo->asignarHorario($entrenadorId, $bloqueId);
+        }
     }
 
-    private function filtrarTexto($query, string $columna, mixed $valor): void
+    private function nombreEntrenador(int $entrenadorId): ?string
     {
-        if (empty($valor)) {
-            return;
-        }
-
-        $valores = is_array($valor) ? array_filter($valor) : [$valor];
-        if (empty($valores)) {
-            return;
-        }
-
-        is_array($valor)
-            ? $query->whereIn($columna, $valores)
-            : $query->whereRaw("LOWER({$columna}) LIKE ?", ['%' . mb_strtolower($valor) . '%']);
-    }
-
-    private function filtrarBooleano($query, string $columna, mixed $valor): void
-    {
-        if ($valor === null || $valor === '') {
-            return;
-        }
-
-        $normalizado = is_array($valor) ? $valor : [$valor];
-        $booleanos = collect($normalizado)->map(fn ($item) => filter_var($item, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE))->filter(fn ($item) => $item !== null)->values();
-
-        if ($booleanos->isNotEmpty()) {
-            $query->whereIn($columna, $booleanos->all());
-        }
+        return DB::table('entrenamiento.entrenadores as e')->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
+            ->where('e.id', $entrenadorId)->selectRaw("COALESCE(u.name, CONCAT_WS(' ', u.nombres, u.apellidos)) as nombre")->value('nombre');
     }
 }

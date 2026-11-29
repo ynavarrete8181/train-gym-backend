@@ -5,7 +5,9 @@ use App\Http\Controllers\Api\Gimnasio\EntrenadorControlador;
 use App\Http\Controllers\Api\Gimnasio\HorarioEntrenadorControlador;
 use App\Http\Controllers\Api\Gimnasio\MembresiaControlador;
 use App\Http\Controllers\Api\Gimnasio\PlanControlador;
-use App\Http\Controllers\Api\Gimnasio\ServicioAgendaControlador;
+use App\Http\Controllers\Api\Agenda\Web\CatalogoServicioControlador;
+use App\Http\Controllers\Api\Agenda\Web\HorarioControlador;
+use App\Http\Controllers\Api\Agenda\Web\ReservaControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->group(function (): void {
@@ -46,29 +48,33 @@ Route::middleware(['base.auth'])->group(function (): void {
     });
 
     Route::middleware(['base.permiso:GIMNASIO-CATEGORIAS-SERVICIO'])->group(function (): void {
-        Route::get('categorias-servicio', [ServicioAgendaControlador::class, 'categorias'])->name('dominio.categorias-servicio.index');
-        Route::post('categorias-servicio', [ServicioAgendaControlador::class, 'guardarCategoria'])->name('dominio.categorias-servicio.store');
-        Route::put('categorias-servicio/{id}', [ServicioAgendaControlador::class, 'guardarCategoria'])->name('dominio.categorias-servicio.update');
+        Route::get('categorias-servicio', [CatalogoServicioControlador::class, 'categorias'])->name('dominio.categorias-servicio.index');
+        Route::post('categorias-servicio', [CatalogoServicioControlador::class, 'guardarCategoria'])->name('dominio.categorias-servicio.store');
+        Route::put('categorias-servicio/{id}', [CatalogoServicioControlador::class, 'guardarCategoria'])->name('dominio.categorias-servicio.update');
     });
 
     Route::middleware(['base.permiso:GIMNASIO-SERVICIOS'])->group(function (): void {
-        Route::get('servicios', [ServicioAgendaControlador::class, 'servicios'])->name('dominio.servicios.index');
-        Route::post('servicios', [ServicioAgendaControlador::class, 'guardarServicio'])->name('dominio.servicios.store');
-        Route::put('servicios/{id}', [ServicioAgendaControlador::class, 'guardarServicio'])->name('dominio.servicios.update');
+        Route::get('servicios', [CatalogoServicioControlador::class, 'servicios'])->name('dominio.servicios.index');
+        Route::post('servicios', [CatalogoServicioControlador::class, 'guardarServicio'])->name('dominio.servicios.store');
+        Route::put('servicios/{id}', [CatalogoServicioControlador::class, 'guardarServicio'])->name('dominio.servicios.update');
     });
 
-    Route::middleware(['base.permiso:GIMNASIO-HORARIOS'])->group(function (): void {
-        Route::get('horarios', [ServicioAgendaControlador::class, 'horarios'])->name('dominio.horarios.index');
-        Route::get('horarios/{id}/detalle', [ServicioAgendaControlador::class, 'detalleHorario'])->name('dominio.horarios.detalle');
-        Route::post('horarios', [ServicioAgendaControlador::class, 'guardarHorario'])->name('dominio.horarios.store');
-        Route::put('horarios/{id}', [ServicioAgendaControlador::class, 'guardarHorario'])->name('dominio.horarios.update');
-        Route::patch('horarios/{id}/desactivar', [ServicioAgendaControlador::class, 'desactivarHorario'])->name('dominio.horarios.desactivar');
-        Route::delete('horarios/{id}', [ServicioAgendaControlador::class, 'eliminarHorario'])->name('dominio.horarios.destroy');
+    Route::middleware(['base.permiso:GIMNASIO-HORARIOS,GIMNASIO-HORARIOS-CLASES'])->group(function (): void {
+        Route::get('horarios', [HorarioControlador::class, 'horarios'])->name('dominio.horarios.index');
+        Route::get('horarios-entrenadores-disponibles', [HorarioControlador::class, 'entrenadoresDisponibles'])->name('dominio.horarios.entrenadores-disponibles');
+        Route::get('horarios/{id}/detalle', [HorarioControlador::class, 'detalleHorario'])->name('dominio.horarios.detalle');
+        Route::post('horarios', [HorarioControlador::class, 'guardarHorario'])->name('dominio.horarios.store');
+        Route::put('horarios/{id}', [HorarioControlador::class, 'guardarHorario'])->name('dominio.horarios.update');
+        Route::patch('horarios/{id}/desactivar', [HorarioControlador::class, 'desactivarHorario'])->name('dominio.horarios.desactivar');
+        Route::delete('horarios/{id}', [HorarioControlador::class, 'eliminarHorario'])->name('dominio.horarios.destroy');
     });
 
     Route::middleware(['base.permiso:GIMNASIO-RESERVAS-DIA'])->group(function (): void {
-        Route::get('reservas-dia', [ServicioAgendaControlador::class, 'reservasDia'])->name('dominio.reservas-dia.index');
-        Route::post('reservas-dia', [ServicioAgendaControlador::class, 'guardarReservaDia'])->name('dominio.reservas-dia.store');
-        Route::put('reservas-dia/{id}', [ServicioAgendaControlador::class, 'guardarReservaDia'])->name('dominio.reservas-dia.update');
+        Route::get('reservas-dia', [ReservaControlador::class, 'reservasDia'])->name('dominio.reservas-dia.index');
+        Route::post('reservas-dia', [ReservaControlador::class, 'guardarReservaDia'])->name('dominio.reservas-dia.store');
+        Route::put('reservas-dia/{id}', [ReservaControlador::class, 'guardarReservaDia'])->name('dominio.reservas-dia.update');
+        Route::get('reservas-dia-resumen-semana', [ReservaControlador::class, 'resumenSemana'])->name('dominio.reservas-dia.resumen-semana');
+        Route::get('reservas-dia-turnos', [ReservaControlador::class, 'turnosDelDia'])->name('dominio.reservas-dia.turnos');
+        Route::post('reservas-dia/{id}/llegada', [ReservaControlador::class, 'marcarLlegada'])->name('dominio.reservas-dia.llegada');
     });
 });

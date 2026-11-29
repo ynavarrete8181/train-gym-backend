@@ -1,17 +1,17 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Agenda\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\AgendaConfiguracionServicio;
+use App\Services\Agenda\JornadaServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-class AgendaConfiguracionControlador extends Controller
+class JornadaControlador extends Controller
 {
     public function __construct(
-        private readonly AgendaConfiguracionServicio $agenda,
+        private readonly JornadaServicio $agenda,
     ) {
     }
 
@@ -144,6 +144,7 @@ class AgendaConfiguracionControlador extends Controller
             'por_pagina' => $paginador->perPage(),
             'total' => $paginador->total(),
             'ultima_pagina' => $paginador->lastPage(),
+            'opciones_filtro' => $this->agenda->opcionesFiltro(),
         ]);
     }
 }

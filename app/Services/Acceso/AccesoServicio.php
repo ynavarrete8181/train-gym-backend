@@ -2,6 +2,7 @@
 
 namespace App\Services\Acceso;
 
+use App\Services\Agenda\ReservaSemanalServicio;
 use App\Services\Concerns\RegistraAuditoria;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -156,7 +157,7 @@ class AccesoServicio
             }
 
             if ($resultado === 'PERMITIDO' && $clienteId) {
-                DB::table('acceso.asistencias')->insert([
+                $asistenciaId = DB::table('acceso.asistencias')->insertGetId([
                     'evento_id' => $eventoId,
                     'cliente_id' => $clienteId,
                     'membresia_id' => $membresia?->id,
@@ -169,6 +170,11 @@ class AccesoServicio
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
+
+                // Si tiene reserva a esta hora, queda como Asistió.
+                if (($datos['tipo_evento'] ?? 'INGRESO') === 'INGRESO') {
+                    app(ReservaSemanalServicio::class)->vincularAcceso((int) $clienteId, (int) $asistenciaId, $sedeId);
+                }
             }
 
             return $this->obtenerEvento($eventoId);

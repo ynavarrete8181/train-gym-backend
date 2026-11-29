@@ -9,7 +9,7 @@ use App\Http\Controllers\Api\App\MiRutinaController;
 use App\Http\Controllers\Api\App\MisFacturasController;
 use App\Http\Controllers\Api\App\MisMembresiasController;
 use App\Http\Controllers\Api\App\MisNotificacionesController;
-use App\Http\Controllers\Api\App\MisReservasController;
+use App\Http\Controllers\Api\Agenda\App\MisReservasController;
 use App\Http\Controllers\Api\App\PlanesDisponiblesController;
 use App\Http\Controllers\Api\App\RmTemporalController;
 use App\Http\Controllers\Api\App\TiendaProductosController;

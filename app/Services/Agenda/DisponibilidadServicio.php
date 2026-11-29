@@ -1,16 +1,15 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Agenda;
 
-use App\Services\Concerns\RegistraAuditoria;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
-class AgendaOperacionServicio
+/**
+ * Disponibilidad de entrenadores y servicios para una fecha.
+ */
+class DisponibilidadServicio
 {
-    use RegistraAuditoria;
-
     private const DIAS = [
         1 => 'LUNES',
         2 => 'MARTES',
@@ -21,7 +20,6 @@ class AgendaOperacionServicio
         7 => 'DOMINGO',
     ];
 
-    private const ESTADOS_RESERVA_ACTIVA = ['RESERVADA', 'CONFIRMADA', 'EN_CURSO'];
 
     public function catalogos(): array
     {
@@ -101,6 +99,18 @@ class AgendaOperacionServicio
 
         $bloques = collect();
 
+        // Clases (Horarios de clases) que el entrenador dicta ese día, en cualquier sede:
+        // mientras dicta una clase no está libre para una sesión 1:1.
+        $clases = DB::table('agenda.horarios_servicio as hs')
+            ->join('servicios.servicios as sv', 'sv.id', '=', 'hs.servicio_id')
+            ->join('institucional.sedes as sd', 'sd.id_sede', '=', 'hs.sede_id')
+            ->where('hs.entrenador_id', $entrenadorId)
+            ->where('hs.activo', true)
+            ->whereNull('hs.deleted_at')
+            ->where('hs.dia_semana', $dia)
+            ->get(['hs.id', 'hs.hora_inicio', 'hs.hora_fin', 'sv.nombre as servicio', 'sd.nombre as sede']);
+        $turnosDeClase = $clases->pluck('id')->all();
+
         foreach ($franjas as $franja) {
             $inicio = Carbon::parse($fecha->toDateString() . ' ' . $franja->hora_inicio);
             $finJornada = Carbon::parse($fecha->toDateString() . ' ' . $franja->hora_fin);
@@ -144,11 +154,22 @@ class AgendaOperacionServicio
                     $motivo = $excepcion->motivo;
                 }
 
+                if ($estado === 'DISPONIBLE') {
+                    $clase = $clases->first(fn ($c) => $this->solapa($inicio->format('H:i:s'), $fin->format('H:i:s'), $c->hora_inicio, $c->hora_fin));
+                    if ($clase) {
+                        $estado = 'CLASE';
+                        $motivo = 'Dicta '.$clase->servicio.' '.substr($clase->hora_inicio, 0, 5).'–'.substr($clase->hora_fin, 0, 5).' en '.$clase->sede;
+                    }
+                }
+
+                // Sesiones con este entrenador (app o recepción), incluidas las ya atendidas;
+                // las reservas de sus clases ya bloquean el horario arriba.
                 $reservas = DB::table('agenda.reservas_dia')
                     ->where('entrenador_id', $entrenadorId)
                     ->where('sede_id', $sedeId)
                     ->whereDate('fecha', $fecha->toDateString())
-                    ->whereIn('estado', self::ESTADOS_RESERVA_ACTIVA)
+                    ->whereIn('estado', ReservaServicio::ESTADOS_OCUPAN_CUPO)
+                    ->where(fn ($q) => $q->whereNull('horario_id')->orWhereNotIn('horario_id', $turnosDeClase ?: [0]))
                     ->where('hora_inicio', '<', $fin->format('H:i:s'))
                     ->where('hora_fin', '>', $inicio->format('H:i:s'))
                     ->count();
@@ -187,152 +208,6 @@ class AgendaOperacionServicio
                 ->values()
                 ->all(),
         ];
-    }
-
-    public function listarReservas(array $filtros)
-    {
-        $query = DB::table('agenda.reservas_dia as r')
-            ->join('clientes.deportistas as d', 'd.id', '=', 'r.cliente_id')
-            ->join('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
-            ->join('servicios.servicios as s', 's.id', '=', 'r.servicio_id')
-            ->leftJoin('entrenamiento.entrenadores as e', 'e.id', '=', 'r.entrenador_id')
-            ->leftJoin('seguridad.users as ue', 'ue.id', '=', 'e.usuario_id')
-            ->leftJoin('institucional.sedes as sd', 'sd.id_sede', '=', 'r.sede_id')
-            ->select(
-                'r.*',
-                'u.name as cliente_nombre',
-                'd.codigo_deportista',
-                's.nombre as servicio_nombre',
-                'ue.name as entrenador_nombre',
-                'sd.nombre as sede_nombre'
-            );
-
-        if (! empty($filtros['busqueda'])) {
-            $texto = '%' . mb_strtolower(trim($filtros['busqueda'])) . '%';
-            $query->where(function ($q) use ($texto): void {
-                $q->whereRaw("LOWER(COALESCE(u.name, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(d.codigo_deportista, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(s.nombre, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(ue.name, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(sd.nombre, '')) LIKE ?", [$texto]);
-            });
-        }
-
-        if (! empty($filtros['fecha'])) {
-            $query->whereDate('r.fecha', $filtros['fecha']);
-        }
-
-        if (! empty($filtros['sede_id'])) {
-            $query->where('r.sede_id', (int) $filtros['sede_id']);
-        }
-
-        if (! empty($filtros['entrenador_id'])) {
-            $query->where('r.entrenador_id', (int) $filtros['entrenador_id']);
-        }
-
-        if (! empty($filtros['estado'])) {
-            $query->where('r.estado', $filtros['estado']);
-        }
-
-        return $query
-            ->orderByDesc('r.fecha')
-            ->orderBy('r.hora_inicio')
-            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
-    }
-
-    public function listarExcepciones(array $filtros)
-    {
-        $query = DB::table('agenda.excepciones_horario as x')
-            ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'x.entrenador_id')
-            ->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
-            ->join('institucional.sedes as s', 's.id_sede', '=', 'x.sede_id')
-            ->select(
-                'x.*',
-                'u.name as entrenador_nombre',
-                'e.especialidad as entrenador_especialidad',
-                's.nombre as sede_nombre'
-            );
-
-        if (! empty($filtros['busqueda'])) {
-            $texto = '%' . mb_strtolower(trim($filtros['busqueda'])) . '%';
-            $query->where(function ($q) use ($texto): void {
-                $q->whereRaw("LOWER(COALESCE(u.name, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(s.nombre, '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(x.motivo, '')) LIKE ?", [$texto]);
-            });
-        }
-
-        if (! empty($filtros['entrenador_id'])) {
-            $query->where('x.entrenador_id', (int) $filtros['entrenador_id']);
-        }
-
-        if (! empty($filtros['sede_id'])) {
-            $query->where('x.sede_id', (int) $filtros['sede_id']);
-        }
-
-        if (array_key_exists('estado', $filtros) && $filtros['estado'] !== '' && $filtros['estado'] !== null) {
-            $query->where('x.activo', filter_var($filtros['estado'], FILTER_VALIDATE_BOOLEAN));
-        }
-
-        return $query
-            ->orderByDesc('x.fecha_inicio')
-            ->orderBy('x.hora_inicio')
-            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
-    }
-
-    public function guardarExcepcion(array $datos, ?int $id = null): object
-    {
-        $fechaInicio = Carbon::parse($datos['fecha_inicio']);
-        $fechaFin = Carbon::parse($datos['fecha_fin']);
-
-        $horaInicio = $datos['hora_inicio'] ?? null;
-        $horaFin = $datos['hora_fin'] ?? null;
-
-        $reservasAfectadas = DB::table('agenda.reservas_dia')
-            ->where('entrenador_id', (int) $datos['entrenador_id'])
-            ->where('sede_id', (int) $datos['sede_id'])
-            ->whereBetween('fecha', [$fechaInicio->toDateString(), $fechaFin->toDateString()])
-            ->whereIn('estado', self::ESTADOS_RESERVA_ACTIVA)
-            ->when($horaInicio && $horaFin, function ($q) use ($horaInicio, $horaFin): void {
-                $q->where('hora_inicio', '<', $horaFin)
-                    ->where('hora_fin', '>', $horaInicio);
-            })
-            ->count();
-
-        if ($reservasAfectadas > 0) {
-            throw ValidationException::withMessages([
-                'fecha_inicio' => "No se puede aplicar la excepción. Existen {$reservasAfectadas} reserva(s) activa(s) dentro del rango. Reagenda o cancela esas reservas primero.",
-            ]);
-        }
-
-        $antes = $id ? DB::table('agenda.excepciones_horario')->where('id', $id)->first() : null;
-
-        $payload = [
-            'entrenador_id' => (int) $datos['entrenador_id'],
-            'sede_id' => (int) $datos['sede_id'],
-            'fecha_inicio' => $fechaInicio->toDateString(),
-            'fecha_fin' => $fechaFin->toDateString(),
-            'hora_inicio' => $horaInicio,
-            'hora_fin' => $horaFin,
-            'tipo' => $datos['tipo'] ?? 'NO_DISPONIBLE',
-            'motivo' => trim($datos['motivo']),
-            'observaciones' => $datos['observaciones'] ?? null,
-            'activo' => $datos['activo'] ?? true,
-            'updated_at' => now(),
-        ];
-
-        if ($id) {
-            DB::table('agenda.excepciones_horario')->where('id', $id)->update($payload);
-            $excepcionId = $id;
-        } else {
-            $payload['created_at'] = now();
-            $excepcionId = DB::table('agenda.excepciones_horario')->insertGetId($payload);
-        }
-
-        $despues = DB::table('agenda.excepciones_horario')->where('id', $excepcionId)->first();
-        $this->auditar('gimnasio', $id ? 'ACTUALIZAR' : 'CREAR', 'agenda.excepciones_horario', $excepcionId, $antes, $despues);
-
-        return $despues;
     }
 
     private function buscarExcepcion(

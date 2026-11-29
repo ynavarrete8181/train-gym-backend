@@ -452,3 +452,15 @@ Artisan::command('revive:configurar-submenus-membresias {--aplicar}', function (
     $this->info('Navegación actualizada. Conserva el menú padre y muestra «Planes».');
     return 0;
 })->purpose('Configura catálogos del ciclo de vida junto a Planes; la gestión individual permanece en Clientes.');
+
+Artisan::command('revive:marcar-reservas-no-asistidas', function (\App\Services\Agenda\ReservaSemanalServicio $servicio): int {
+    $resultado = $servicio->procesarNoAsistidas();
+    $this->info("Reservas revisadas: {$resultado['revisadas']} | no asistió: {$resultado['no_asistio']} | asistió (por acceso): {$resultado['asistio']}");
+
+    return 0;
+})->purpose('Marca No asistió las reservas sin llegada 30 minutos después de su inicio.');
+
+Schedule::command('revive:marcar-reservas-no-asistidas')
+    ->everyFiveMinutes()
+    ->timezone('America/Guayaquil')
+    ->withoutOverlapping();

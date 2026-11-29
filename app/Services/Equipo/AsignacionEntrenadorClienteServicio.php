@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Equipo;
 
 use App\Services\Concerns\RegistraAuditoria;
 use Illuminate\Support\Facades\DB;
@@ -474,5 +474,50 @@ class AsignacionEntrenadorClienteServicio
                 'horario_bloque_id' => 'El horario seleccionado ya alcanzó su capacidad.',
             ]);
         }
+    }
+
+    /**
+     * Entrenador del cliente para la app (Mi entrenador): datos de la asignación
+     * activa y su horario. Si tiene un turno asignado (Horarios de clases) se
+     * muestran los días y horas de ese turno; si no, el horario del entrenador.
+     */
+    public function entrenadorDelCliente(int $deportistaId): ?object
+    {
+        $entrenador = DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
+            ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'a.entrenador_id')
+            ->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
+            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'a.sede_id')
+            ->leftJoin('agenda.horario_bloques as hb', 'hb.id', '=', 'a.horario_bloque_id')
+            ->where('a.deportista_id', $deportistaId)->whereIn('a.estado', ['ACTIVA', 'ACTIVO'])
+            ->orderByDesc('a.fecha_inicio')
+            ->first(['e.id', 'u.name', 'e.especialidad', 'e.tipo', 'a.tipo_asignacion', 'a.fecha_inicio', 'a.fecha_fin',
+                'a.observaciones', 's.nombre as sede', 'a.sede_id', 'a.entrenador_horario_id as horario_id',
+                'a.horario_bloque_id', 'hb.nombre as turno_nombre']);
+        if (! $entrenador) {
+            return null;
+        }
+
+        $ordenDias = "CASE dia_semana WHEN 'LUNES' THEN 1 WHEN 'MARTES' THEN 2 WHEN 'MIERCOLES' THEN 3 WHEN 'JUEVES' THEN 4 WHEN 'VIERNES' THEN 5 WHEN 'SABADO' THEN 6 ELSE 7 END";
+
+        if ($entrenador->horario_bloque_id) {
+            $entrenador->horario_origen = 'TURNO';
+            $entrenador->horarios = DB::table('agenda.horarios_servicio')
+                ->where('horario_bloque_id', $entrenador->horario_bloque_id)->where('activo', true)
+                ->when($entrenador->sede_id, fn ($q) => $q->where('sede_id', $entrenador->sede_id))
+                ->orderByRaw($ordenDias)->orderBy('hora_inicio')
+                ->get(['dia_semana', 'hora_inicio', 'hora_fin']);
+            if ($entrenador->horarios->isNotEmpty()) {
+                return $entrenador;
+            }
+        }
+
+        $horarioIds = $entrenador->horario_id
+            ? collect([$entrenador->horario_id])
+            : DB::table('agenda.entrenador_horarios')->where('entrenador_id', $entrenador->id)->where('activo', true)->pluck('id');
+        $entrenador->horario_origen = 'HORARIO_ENTRENADOR';
+        $entrenador->horarios = DB::table('agenda.entrenador_horario_franjas')->whereIn('entrenador_horario_id', $horarioIds)
+            ->where('activo', true)->orderByRaw($ordenDias)->orderBy('hora_inicio')->get(['dia_semana', 'hora_inicio', 'hora_fin']);
+
+        return $entrenador;
     }
 }

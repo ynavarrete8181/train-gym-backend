@@ -1,8 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\Clientes\Web\DeportistaControlador;
-use App\Http\Controllers\Api\Gimnasio\EntrenadorControlador;
-use App\Http\Controllers\Api\Gimnasio\HorarioEntrenadorControlador;
+use App\Http\Controllers\Api\Equipo\Web\EntrenadorControlador;
+use App\Http\Controllers\Api\Equipo\Web\HorarioEntrenadorControlador;
 use App\Http\Controllers\Api\Membresias\Web\MembresiaControlador;
 use App\Http\Controllers\Api\Membresias\Web\PlanControlador;
 use App\Http\Controllers\Api\Agenda\Web\CatalogoServicioControlador;

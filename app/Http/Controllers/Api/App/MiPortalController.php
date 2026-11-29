@@ -34,20 +34,7 @@ class MiPortalController extends Controller
             ->get(['se.id', 'se.fecha_programada as fecha', 'se.nombre as titulo', 'se.dia', 'se.semana', 'se.estado'])
             ->map(fn ($s): array => array_merge((array) $s, ['tipo' => 'ENTRENAMIENTO', 'hora_inicio' => null, 'hora_fin' => null, 'sede' => null]));
 
-        $entrenador = DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
-            ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'a.entrenador_id')
-            ->join('seguridad.users as u', 'u.id', '=', 'e.usuario_id')
-            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'a.sede_id')
-            ->leftJoin('agenda.entrenador_horarios as h', 'h.id', '=', 'a.entrenador_horario_id')
-            ->where('a.deportista_id', $id)->whereIn('a.estado', ['ACTIVA', 'ACTIVO'])
-            ->orderByDesc('a.fecha_inicio')->first(['e.id', 'u.name', 'e.especialidad', 'e.tipo', 'a.tipo_asignacion', 'a.fecha_inicio', 'a.fecha_fin', 'a.observaciones', 's.nombre as sede', 'h.id as horario_id']);
-        if ($entrenador) {
-            $horarioIds = $entrenador->horario_id
-                ? collect([$entrenador->horario_id])
-                : DB::table('agenda.entrenador_horarios')->where('entrenador_id', $entrenador->id)->where('activo', true)->pluck('id');
-            $entrenador->horarios = DB::table('agenda.entrenador_horario_franjas')->whereIn('entrenador_horario_id', $horarioIds)
-                ->where('activo', true)->orderBy('dia_semana')->orderBy('hora_inicio')->get(['dia_semana', 'hora_inicio', 'hora_fin']);
-        }
+        $entrenador = app(\App\Services\Equipo\AsignacionEntrenadorClienteServicio::class)->entrenadorDelCliente($id);
 
         $controles = app(\App\Services\Clientes\ValoracionServicio::class)->controlesCorporales($id);
         $primero = $controles->first();

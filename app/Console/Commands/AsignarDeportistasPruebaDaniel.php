@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Services\Gimnasio\AsignacionEntrenadorClienteServicio;
+use App\Services\Equipo\AsignacionEntrenadorClienteServicio;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 

@@ -341,7 +341,7 @@ class HorarioServicio
      */
     private function sincronizarEntrenador(int $bloqueId, ?int $entrenadorId): void
     {
-        $equipo = app(\App\Services\Gimnasio\EntrenadorServicio::class);
+        $equipo = app(\App\Services\Equipo\EntrenadorServicio::class);
         $actuales = DB::table('agenda.horario_entrenadores')
             ->where('horario_bloque_id', $bloqueId)->where('activo', true)->pluck('entrenador_id')->map(fn ($v) => (int) $v);
 

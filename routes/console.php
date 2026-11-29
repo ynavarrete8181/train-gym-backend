@@ -10,7 +10,7 @@ use App\Services\Membresias\CobroProgramadoMembresiaServicio;
 use App\Services\Membresias\EmisionCuotasServicio;
 use App\Services\Membresias\ActualizarEstadosMembresiaServicio;
 use App\Services\Membresias\CicloVidaMembresiaServicio;
-use App\Services\Gimnasio\DiagnosticoConfiguracionInicialServicio;
+use App\Services\Configuracion\DiagnosticoConfiguracionInicialServicio;
 use App\Services\Alertas\AlertaOperativaServicio;
 use App\Services\Logs\LogRetencionServicio;
 use App\Services\Ventas\CierreAutomaticoCajaServicio;

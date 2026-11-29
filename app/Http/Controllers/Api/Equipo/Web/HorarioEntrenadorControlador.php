@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Equipo\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\HorarioEntrenadorServicio;
+use App\Services\Equipo\HorarioEntrenadorServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

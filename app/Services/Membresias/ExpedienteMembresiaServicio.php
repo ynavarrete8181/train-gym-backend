@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Membresias;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -39,7 +39,7 @@ final class ExpedienteMembresiaServicio
         // reservas_dia no tiene membresia_id. El criterio se devuelve de forma
         // explícita para no presentar como vínculo una inferencia silenciosa.
         $reservas = DB::table('agenda.reservas_dia as r')
-            ->leftJoin('agenda.servicios as sv', 'sv.id', '=', 'r.servicio_id')
+            ->leftJoin('servicios.servicios as sv', 'sv.id', '=', 'r.servicio_id')
             ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'r.sede_id')
             ->where('r.cliente_id', $membresia->deportista_id)
             ->whereBetween('r.fecha', [$membresia->fecha_inicio, $membresia->fecha_fin])

@@ -3,8 +3,8 @@
 namespace App\Services\Ventas;
 
 use App\Services\Configuracion\EstadoCatalogoServicio;
-use App\Services\Gimnasio\MembresiaServicio;
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
+use App\Services\Membresias\MembresiaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
 use App\Services\Seguridad\AlcanceOperativoService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;

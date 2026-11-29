@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Membresias\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;

@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Gimnasio;
 
-use App\Services\Gimnasio\PoliticaCicloVidaMembresia;
+use App\Services\Membresias\PoliticaCicloVidaMembresia;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 

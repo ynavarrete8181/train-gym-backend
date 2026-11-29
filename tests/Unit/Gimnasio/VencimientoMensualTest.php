@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Gimnasio;
 
-use App\Services\Gimnasio\ContratoCuotasServicio;
+use App\Services\Membresias\ContratoCuotasServicio;
 use PHPUnit\Framework\TestCase;
 
 class VencimientoMensualTest extends TestCase

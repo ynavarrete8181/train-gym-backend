@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Unit\Gimnasio;
 
-use App\Services\Gimnasio\RenovacionContratoProgramadoServicio;
+use App\Services\Membresias\RenovacionContratoProgramadoServicio;
 use PHPUnit\Framework\TestCase;
 
 final class RenovacionContratoProgramadoTest extends TestCase

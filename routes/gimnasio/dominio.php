@@ -3,8 +3,8 @@
 use App\Http\Controllers\Api\Gimnasio\DeportistaControlador;
 use App\Http\Controllers\Api\Gimnasio\EntrenadorControlador;
 use App\Http\Controllers\Api\Gimnasio\HorarioEntrenadorControlador;
-use App\Http\Controllers\Api\Gimnasio\MembresiaControlador;
-use App\Http\Controllers\Api\Gimnasio\PlanControlador;
+use App\Http\Controllers\Api\Membresias\Web\MembresiaControlador;
+use App\Http\Controllers\Api\Membresias\Web\PlanControlador;
 use App\Http\Controllers\Api\Agenda\Web\CatalogoServicioControlador;
 use App\Http\Controllers\Api\Agenda\Web\HorarioControlador;
 use App\Http\Controllers\Api\Agenda\Web\ReservaControlador;

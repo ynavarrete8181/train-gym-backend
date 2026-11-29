@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Membresias\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\PlanServicio;
+use App\Services\Membresias\PlanServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -197,7 +197,7 @@ class PlanControlador extends Controller
                 if ($cambios->isNotEmpty()) {
                     $sedes = DB::table('institucional.sedes')->pluck('nombre', 'id_sede');
                     $detalle = $cambios->map(fn ($p, $sede) => ($sedes[$sede] ?? 'Sede') . ': $' . number_format((float) ($antes[$sede] ?? 0), 2) . ' → $' . number_format((float) $p, 2))->implode(', ');
-                    app(\App\Services\Gimnasio\ContratoMembresiaServicio::class)->aplicarTarifaEnRenovacion(
+                    app(\App\Services\Membresias\ContratoMembresiaServicio::class)->aplicarTarifaEnRenovacion(
                         $this->contratosVigentes($modalidadId, $cambios->keys()->all())->pluck('id')->all(),
                         'Por cambio de tarifa de ' . ($modalidad->nombre ?? 'la modalidad') . ' (' . $detalle . '): la próxima renovación usará la tarifa vigente.',
                         (int) $request->user()->id

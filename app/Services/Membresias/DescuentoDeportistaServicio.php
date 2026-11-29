@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Membresias;
 
 use Carbon\Carbon;
 use App\Services\Concerns\RegistraAuditoria;

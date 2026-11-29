@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Membresias;
 
 use App\Services\Concerns\RegistraAuditoria;
 use Illuminate\Support\Facades\DB;
@@ -363,4 +363,53 @@ class PlanServicio
         return $codigo;
     }
 
+
+    /** Planes activos con sus modalidades y precio "desde", para la app del cliente. */
+    public function catalogoParaApp(): array
+    {
+        $planes = DB::table('membresias.planes')
+            ->where('activo', true)
+            ->orderBy('nombre')
+            ->get([
+                'id', 'nombre', 'descripcion', 'tipo_producto', 'tipo_duracion',
+                'duracion', 'precio_base', 'requiere_modalidades', 'renovable',
+            ]);
+
+        $ids = $planes->pluck('id')->all();
+        $modalidades = empty($ids) ? collect() : DB::table('membresias.plan_modalidades')
+            ->whereIn('plan_id', $ids)
+            ->where('activo', true)
+            ->get(['id', 'plan_id', 'nombre', 'tipo_duracion', 'duracion', 'precio_base'])
+            ->groupBy('plan_id');
+
+        $items = $planes->map(function ($plan) use ($modalidades): array {
+            $opciones = ($modalidades->get($plan->id) ?? collect())
+                ->map(fn ($m) => [
+                    'id' => $m->id,
+                    'nombre' => $m->nombre,
+                    'tipo_duracion' => $m->tipo_duracion,
+                    'duracion' => (int) $m->duracion,
+                    'precio_base' => (float) $m->precio_base,
+                ])->values()->all();
+
+            $precio = $plan->requiere_modalidades
+                ? (empty($opciones) ? null : min(array_column($opciones, 'precio_base')))
+                : (float) $plan->precio_base;
+
+            return [
+                'id' => $plan->id,
+                'nombre' => $plan->nombre,
+                'descripcion' => $plan->descripcion,
+                'tipo_producto' => $plan->tipo_producto,
+                'tipo_duracion' => $plan->tipo_duracion,
+                'duracion' => (int) $plan->duracion,
+                'precio' => $precio,
+                'renovable' => (bool) $plan->renovable,
+                'requiere_modalidades' => (bool) $plan->requiere_modalidades,
+                'modalidades' => $opciones,
+            ];
+        })->values()->all();
+
+        return $items;
+    }
 }

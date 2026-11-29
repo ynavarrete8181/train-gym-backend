@@ -6,10 +6,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Schedule;
-use App\Services\Gimnasio\CobroProgramadoMembresiaServicio;
-use App\Services\Gimnasio\EmisionCuotasServicio;
-use App\Services\Gimnasio\ActualizarEstadosMembresiaServicio;
-use App\Services\Gimnasio\CicloVidaMembresiaServicio;
+use App\Services\Membresias\CobroProgramadoMembresiaServicio;
+use App\Services\Membresias\EmisionCuotasServicio;
+use App\Services\Membresias\ActualizarEstadosMembresiaServicio;
+use App\Services\Membresias\CicloVidaMembresiaServicio;
 use App\Services\Gimnasio\DiagnosticoConfiguracionInicialServicio;
 use App\Services\Alertas\AlertaOperativaServicio;
 use App\Services\Logs\LogRetencionServicio;
@@ -157,7 +157,7 @@ Artisan::command('revive:actualizar-estados-membresias {--fecha=}', function (Ac
     return 0;
 })->purpose('Vence membresías fuera de vigencia y finaliza sus asignaciones de entrenador.');
 
-Artisan::command('revive:renovar-membresias-automaticas {--fecha=}', function (\App\Services\Gimnasio\RenovacionAutomaticaMembresiaServicio $servicio) {
+Artisan::command('revive:renovar-membresias-automaticas {--fecha=}', function (\App\Services\Membresias\RenovacionAutomaticaMembresiaServicio $servicio) {
     $resultado = $servicio->procesar($this->option('fecha') ?: null);
     $this->info("Renovación automática {$resultado['fecha']}: candidatas {$resultado['candidatas']}, renovadas " . count($resultado['renovadas']) . ', omitidas ' . count($resultado['omitidas']));
     foreach ($resultado['omitidas'] as $id => $motivo) {

@@ -2,7 +2,7 @@
 
 namespace Tests\Unit;
 
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
 use PHPUnit\Framework\TestCase;
 
 class DescuentoDeportistaServicioTest extends TestCase

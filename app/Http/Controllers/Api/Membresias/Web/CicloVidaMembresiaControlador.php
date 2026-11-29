@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Membresias\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\CicloVidaMembresiaServicio;
+use App\Services\Membresias\CicloVidaMembresiaServicio;
 use App\Services\Seguridad\AlcanceOperativoService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -15,7 +15,7 @@ final class CicloVidaMembresiaControlador extends Controller
     public function __construct(
         private readonly CicloVidaMembresiaServicio $servicio,
         private readonly AlcanceOperativoService $alcance,
-        private readonly \App\Services\Gimnasio\ContratoMembresiaServicio $contrato,
+        private readonly \App\Services\Membresias\ContratoMembresiaServicio $contrato,
     ) {}
 
     public function actualizarSedes(Request $request, int $id)
@@ -46,7 +46,7 @@ final class CicloVidaMembresiaControlador extends Controller
     public function resumenPdf(Request $request, int $id)
     {
         $this->validarAlcance($request, $id);
-        $resultado = app(\App\Services\Gimnasio\ResumenContratoPdfServicio::class)->generar($id, (int) $request->user()->id);
+        $resultado = app(\App\Services\Membresias\ResumenContratoPdfServicio::class)->generar($id, (int) $request->user()->id);
         return response($resultado['pdf'], 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="'.$resultado['nombre'].'"',
@@ -133,7 +133,7 @@ final class CicloVidaMembresiaControlador extends Controller
         // Congelación excepcional (administración): hasta N días atrás y con la cuota del mes por cobrar.
         $admin = $this->alcance->puedeGestionarCartera((int) $request->user()->id);
         $resumen['congelacion_excepcional'] = $admin ? [
-            'dias_retroactivos' => \App\Services\Gimnasio\CicloVidaMembresiaServicio::DIAS_RETROACTIVOS,
+            'dias_retroactivos' => \App\Services\Membresias\CicloVidaMembresiaServicio::DIAS_RETROACTIVOS,
             'permite_pendiente_pago' => strtoupper((string) $resumen['estado']) === 'PENDIENTE_PAGO',
         ] : null;
         $resumen['puede_reabrir'] = strtoupper((string) $resumen['estado']) === 'CANCELADA'
@@ -147,7 +147,7 @@ final class CicloVidaMembresiaControlador extends Controller
             && $this->alcance->puedeGestionarCartera((int) $request->user()->id);
         if ($resumen['puede_cambiar_precio']) {
             $resumen['precio_contrato'] = round((float) $m->precio_aplicado, 2);
-            $resumen['tarifa_vigente'] = round(app(\App\Services\Gimnasio\MembresiaServicio::class)
+            $resumen['tarifa_vigente'] = round(app(\App\Services\Membresias\MembresiaServicio::class)
                 ->resolverPrecio((int) $m->plan_id, $m->sede_id, $m->modalidad_id), 2);
             $resumen['precio_renovacion_modo'] = $m->precio_renovacion_modo;
             $resumen['precio_renovacion'] = $m->precio_renovacion !== null ? round((float) $m->precio_renovacion, 2) : null;
@@ -252,7 +252,7 @@ final class CicloVidaMembresiaControlador extends Controller
             'motivo_codigo' => 'required|string|max:60',
         ]);
         return ApiResponse::exito('Contrato congelado sin uso: la cuota quedó anulada y se volverá a emitir al regresar.',
-            app(\App\Services\Gimnasio\CongelacionSinUsoServicio::class)->congelar($id, $datos, (int) $request->user()->id));
+            app(\App\Services\Membresias\CongelacionSinUsoServicio::class)->congelar($id, $datos, (int) $request->user()->id));
     }
 
     public function previsualizarReactivacion(Request $request, int $id)
@@ -322,7 +322,7 @@ final class CicloVidaMembresiaControlador extends Controller
             'motivo' => 'required|string|min:8|max:500',
         ]);
         return ApiResponse::exito('Precio del contrato actualizado.',
-            app(\App\Services\Gimnasio\ContratoMembresiaServicio::class)->cambiarPrecio($id, $datos, (int) $request->user()->id));
+            app(\App\Services\Membresias\ContratoMembresiaServicio::class)->cambiarPrecio($id, $datos, (int) $request->user()->id));
     }
 
     public function configurarPrecioRenovacion(Request $request, int $id)
@@ -334,7 +334,7 @@ final class CicloVidaMembresiaControlador extends Controller
             'motivo' => 'required|string|min:8|max:500',
         ]);
         return ApiResponse::exito('Precio de renovación configurado.',
-            (array) app(\App\Services\Gimnasio\ContratoMembresiaServicio::class)->configurarPrecioRenovacion($id, $datos, (int) $request->user()->id));
+            (array) app(\App\Services\Membresias\ContratoMembresiaServicio::class)->configurarPrecioRenovacion($id, $datos, (int) $request->user()->id));
     }
 
     public function cancelarContrato(Request $request, int $id)

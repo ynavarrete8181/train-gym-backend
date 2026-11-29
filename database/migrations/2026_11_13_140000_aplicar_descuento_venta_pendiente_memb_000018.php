@@ -1,6 +1,6 @@
 <?php
 
-use App\Services\Gimnasio\ContratoMembresiaServicio;
+use App\Services\Membresias\ContratoMembresiaServicio;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 

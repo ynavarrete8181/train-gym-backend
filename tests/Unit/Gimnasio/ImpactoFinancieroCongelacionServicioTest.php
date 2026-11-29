@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Gimnasio;
 
-use App\Services\Gimnasio\ImpactoFinancieroCongelacionServicio;
+use App\Services\Membresias\ImpactoFinancieroCongelacionServicio;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use Tests\TestCase;

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Membresias;
 
 use App\Services\Configuracion\EstadoCatalogoServicio;
 use App\Services\CuentasCobrar\CarteraServicio;

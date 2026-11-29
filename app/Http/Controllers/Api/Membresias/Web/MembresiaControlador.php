@@ -1,9 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Membresias\Web;
 
 use App\Http\Controllers\Controller;
-use App\Services\Gimnasio\MembresiaServicio;
+use App\Services\Membresias\MembresiaServicio;
 use App\Services\Ventas\VentaServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -15,13 +15,13 @@ class MembresiaControlador extends Controller
 {
     public function __construct(
         protected MembresiaServicio $membresiaServicio,
-        protected \App\Services\Gimnasio\ContratoCuotasServicio $contratoCuotas,
-        protected \App\Services\Gimnasio\RenovacionContratoProgramadoServicio $renovacionProgramada,
-        protected \App\Services\Gimnasio\HistorialIntegralMembresiaServicio $historialIntegral,
-        protected \App\Services\Gimnasio\ExpedienteMembresiaServicio $expedienteServicio,
+        protected \App\Services\Membresias\ContratoCuotasServicio $contratoCuotas,
+        protected \App\Services\Membresias\RenovacionContratoProgramadoServicio $renovacionProgramada,
+        protected \App\Services\Membresias\HistorialIntegralMembresiaServicio $historialIntegral,
+        protected \App\Services\Membresias\ExpedienteMembresiaServicio $expedienteServicio,
         protected \App\Services\Seguridad\AlcanceOperativoService $alcanceOperativo,
         protected VentaServicio $ventaServicio,
-        protected \App\Services\Gimnasio\DescuentoDeportistaServicio $descuentos,
+        protected \App\Services\Membresias\DescuentoDeportistaServicio $descuentos,
     ) {
     }
 
@@ -187,7 +187,7 @@ class MembresiaControlador extends Controller
                 ]);
             }
 
-            $fechaDerivada = \App\Services\Gimnasio\ContratoCuotasServicio::primeraFechaPagoPorDia(
+            $fechaDerivada = \App\Services\Membresias\ContratoCuotasServicio::primeraFechaPagoPorDia(
                 $validados['fecha_inicio'],
                 $diaFijo
             );
@@ -313,7 +313,7 @@ class MembresiaControlador extends Controller
             'apagar_renovacion' => 'boolean',
         ]);
 
-        return ApiResponse::exito('Renovación anulada.', app(\App\Services\Gimnasio\RenovacionContratoProgramadoServicio::class)
+        return ApiResponse::exito('Renovación anulada.', app(\App\Services\Membresias\RenovacionContratoProgramadoServicio::class)
             ->anular($id, $periodoId, $datos['motivo'], (bool) ($datos['apagar_renovacion'] ?? true), $request->user()?->id));
     }
 
@@ -405,7 +405,7 @@ class MembresiaControlador extends Controller
             $periodo = $this->membresiaServicio->crearSiguientePeriodo($id);
             $membresiaActualizada = DB::table('membresias.membresias')->where('id', $id)->first();
             // Sin este registro la renovación manual no aparece en la pestaña Renovaciones.
-            app(\App\Services\Gimnasio\HistorialComercialMembresiaServicio::class)->registrarContrato($id, 'RENOVACION_MANUAL', [
+            app(\App\Services\Membresias\HistorialComercialMembresiaServicio::class)->registrarContrato($id, 'RENOVACION_MANUAL', [
                 'periodo_id' => (int) $periodo->id,
                 'numero_periodo_nuevo' => (int) $periodo->numero_periodo,
                 'fecha_inicio' => $periodo->fecha_inicio,
@@ -654,7 +654,7 @@ class MembresiaControlador extends Controller
                 }
             }
             if ($cambios !== []) {
-                app(\App\Services\Gimnasio\HistorialComercialMembresiaServicio::class)
+                app(\App\Services\Membresias\HistorialComercialMembresiaServicio::class)
                     ->registrarContrato((int) $id, 'EDICION_ADMINISTRATIVA', [
                         'cambios' => $cambios,
                         'contrato_original_conservado' => true,

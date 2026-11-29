@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Gimnasio;
+namespace App\Http\Controllers\Api\Membresias\Web;
 
 use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;

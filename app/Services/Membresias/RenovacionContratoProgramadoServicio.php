@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services\Gimnasio;
+namespace App\Services\Membresias;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;

@@ -15,8 +15,6 @@ use Illuminate\Support\Facades\DB;
  */
 class RmTemporalController extends Controller
 {
-    private const KG_A_LB = 2.2046226218;
-
     public function calcular(Request $request): JsonResponse
     {
         $datos = $request->validate([
@@ -79,44 +77,6 @@ class RmTemporalController extends Controller
      */
     private function series(object $rutina, ?float $rm, ?string $origen): array
     {
-        $filas = DB::table('entrenamiento.rutina_series')
-            ->where('rutina_id', $rutina->id)
-            ->orderBy('numero_serie')
-            ->get();
-
-        if ($filas->isEmpty()) {
-            $filas = collect(range(1, max(1, (int) $rutina->series)))->map(fn (int $n): object => (object) [
-                'numero_serie' => $n,
-                'tipo_carga' => $rutina->tipo_carga,
-                'porcentaje_rm' => $rutina->tipo_carga === 'PORCENTAJE_RM' ? $rutina->carga_objetivo : null,
-                'repeticiones' => $rutina->repeticiones,
-                'descanso_segundos' => $rutina->descanso_segundos,
-                'rpe' => null,
-                'carga_fija' => $rutina->tipo_carga !== 'PORCENTAJE_RM' && is_numeric($rutina->carga_objetivo) ? $rutina->carga_objetivo : null,
-            ]);
-        }
-
-        return $filas->map(function (object $serie) use ($rm, $origen): array {
-            $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
-            $kg = app(EntrenamientoServicio::class)->cargaSerie($serie, $rm);
-            $lb = $kg !== null ? round($kg * self::KG_A_LB, 2) : null;
-
-            return [
-                'numero_serie' => (int) $serie->numero_serie,
-                'tipo_carga' => $serie->tipo_carga,
-                'porcentaje_rm' => $porcentaje,
-                'reps' => $serie->repeticiones,
-                'descanso_segundos' => $serie->descanso_segundos,
-                'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
-                'carga_kg' => $kg,
-                'carga_lb' => $lb,
-                'prescripcion_carga' => [
-                    'carga_redondeada' => $kg,
-                    'carga_libras' => $lb,
-                    'rm_usado' => $rm,
-                    'rm_origen' => $rm !== null ? $origen : null,
-                ],
-            ];
-        })->values()->all();
+        return app(EntrenamientoServicio::class)->seriesParaApp($rutina, $rm, $origen);
     }
 }

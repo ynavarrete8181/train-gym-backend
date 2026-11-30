@@ -50,7 +50,10 @@ class EntrenamientoServicio
                 'd.codigo_deportista',
                 'plan.nombre as plan_nombre',
                 DB::raw("COALESCE(NULLIF(TRIM(persona.nombre_completo), ''), usuario.name) as deportista_nombre"),
-                DB::raw('COUNT(DISTINCT se.id) as total_ejercicios')
+                DB::raw('COUNT(DISTINCT se.id) as total_ejercicios'),
+                // Avance que registra el cliente desde la app.
+                DB::raw('(SELECT COALESCE(SUM(x.series_objetivo), 0) FROM entrenamiento.sesiones_ejercicios x WHERE x.sesion_id = s.id) as series_planificadas'),
+                DB::raw('(SELECT COUNT(*) FROM entrenamiento.series_ejecutadas e JOIN entrenamiento.sesiones_ejercicios x ON x.id = e.sesion_ejercicio_id WHERE x.sesion_id = s.id AND e.completada) as series_completadas')
             )
             ->groupBy('s.id', 'd.codigo_deportista', 'plan.nombre', 'persona.nombre_completo', 'usuario.name');
 
@@ -90,7 +93,7 @@ class EntrenamientoServicio
                 $ultimosRm ??= $this->ultimosRmPorEjercicio((int) $plan->cliente_id);
                 $rmFila = $ultimosRm->get($rutina->ejercicio_id);
                 $rm = $rmFila ? (float) $rmFila->rm_estimado : null;
-                $series = DB::table('entrenamiento.rutina_series')->where('rutina_id', $rutina->id)->orderBy('numero_serie')->get()
+                $series = $this->filasSeries($rutina)
                     ->map(function ($serie) use ($rm): array {
                         $kg = $this->cargaSerie($serie, $rm);
 
@@ -447,6 +450,75 @@ class EntrenamientoServicio
         }
 
         return $serie->carga_fija !== null ? (float) $serie->carga_fija : null;
+    }
+
+    /**
+     * Series de una rutina. Si el entrenador no detalló cada serie (la web
+     * carga la rutina con series, repeticiones y carga), se arman a partir de
+     * la rutina para que la pizarra, Mi rutina y el RM temporal muestren lo mismo.
+     */
+    public function filasSeries(object $rutina): \Illuminate\Support\Collection
+    {
+        $filas = DB::table('entrenamiento.rutina_series')->where('rutina_id', $rutina->id)->orderBy('numero_serie')->get();
+        if ($filas->isNotEmpty()) {
+            return $filas;
+        }
+
+        $porcentaje = $rutina->tipo_carga === 'PORCENTAJE_RM';
+
+        return collect(range(1, max(1, (int) $rutina->series)))->map(fn (int $n): object => (object) [
+            'numero_serie' => $n,
+            'tipo_carga' => $rutina->tipo_carga,
+            'porcentaje_rm' => $porcentaje ? $rutina->carga_objetivo : null,
+            'repeticiones' => $rutina->repeticiones,
+            'descanso_segundos' => $rutina->descanso_segundos,
+            'rpe' => $rutina->tipo_carga === 'RPE' && is_numeric($rutina->carga_objetivo) ? $rutina->carga_objetivo : null,
+            'carga_fija' => ! $porcentaje && $rutina->tipo_carga !== 'RPE' && is_numeric($rutina->carga_objetivo) ? $rutina->carga_objetivo : null,
+        ]);
+    }
+
+    /** Series en el formato de la app (Mi rutina y RM temporal), con la carga en kg/lb y los discos por lado. */
+    public function seriesParaApp(object $rutina, ?float $rm, ?string $origen): array
+    {
+        return $this->filasSeries($rutina)->map(function (object $serie) use ($rm, $origen): array {
+            $kg = $this->cargaSerie($serie, $rm);
+            $lb = $kg !== null ? round($kg * self::KG_A_LB, 2) : null;
+            $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
+
+            return [
+                'numero_serie' => (int) $serie->numero_serie,
+                'tipo_carga' => $serie->tipo_carga,
+                'porcentaje_rm' => $porcentaje,
+                'reps' => $serie->repeticiones,
+                'descanso_segundos' => $serie->descanso_segundos,
+                'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
+                'carga_kg' => $kg,
+                'carga_lb' => $lb,
+                'target_load' => $kg !== null ? $kg : null,
+                'prescripcion_carga' => [
+                    'carga_redondeada' => $kg,
+                    'carga_libras' => $lb,
+                    'rm_usado' => $rm,
+                    'rm_origen' => $rm !== null ? $origen : null,
+                ] + $this->armadoBarra($kg),
+            ];
+        })->values()->all();
+    }
+
+    /** Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga. */
+    public function armadoBarra(?float $kg, float $barra = 20.0): array
+    {
+        $porLado = $kg !== null ? ($kg - $barra) / 2 : 0;
+        $discos = [];
+        foreach ([25, 20, 15, 10, 5, 2.5, 1.25] as $peso) {
+            $cantidad = (int) floor(($porLado + 0.0001) / $peso);
+            if ($cantidad > 0) {
+                $discos[] = ['peso' => $peso, 'cantidad' => $cantidad];
+                $porLado -= $cantidad * $peso;
+            }
+        }
+
+        return ['barra_kg' => $barra, 'discos_por_lado' => $discos];
     }
 
     /** Marcas actuales (último RM por ejercicio, misma regla que la pizarra), más reciente primero. */

@@ -83,29 +83,8 @@ class MiRutinaController extends Controller
             ])->map(function ($r) use ($ultimosRm, $entrenamiento): array {
                 $rm = $ultimosRm->get($r->ejercicio_id);
                 $porcentaje = $r->tipo_carga === 'PORCENTAJE_RM' ? (float) $r->carga_objetivo : null;
-                $seriesPlanificadas = DB::table('entrenamiento.rutina_series')
-                    ->where('rutina_id', $r->id)->orderBy('numero_serie')->get()
-                    ->map(function ($serie) use ($rm, $entrenamiento): array {
-                        $porcentajeSerie = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
-                        $kg = $entrenamiento->cargaSerie($serie, $rm ? (float) $rm->rm_estimado : null);
-
-                        return [
-                            'numero_serie' => (int) $serie->numero_serie,
-                            'tipo_carga' => $serie->tipo_carga,
-                            'porcentaje_rm' => $porcentajeSerie,
-                            'reps' => $serie->repeticiones,
-                            'descanso_segundos' => $serie->descanso_segundos,
-                            'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
-                            'carga_kg' => $kg,
-                            'carga_lb' => $kg !== null ? round($kg * 2.2046226218, 2) : null,
-                            'prescripcion_carga' => [
-                                'carga_redondeada' => $kg,
-                                'carga_libras' => $kg !== null ? round($kg * 2.2046226218, 2) : null,
-                                'rm_usado' => $rm ? (float) $rm->rm_estimado : null,
-                                'rm_origen' => $rm ? 'ultimo_rm_usuario' : null,
-                            ],
-                        ];
-                    })->values();
+                // Misma regla que la pizarra y el RM temporal (series detalladas o armadas desde la rutina).
+                $seriesPlanificadas = $entrenamiento->seriesParaApp($r, $rm ? (float) $rm->rm_estimado : null, $rm ? 'ultimo_rm_usuario' : null);
                 $transferencias = DB::table('entrenamiento.rutina_transferencias as t')
                     ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
                     ->where('t.rutina_id', $r->id)->orderBy('t.orden')

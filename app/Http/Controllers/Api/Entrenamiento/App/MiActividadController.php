@@ -41,7 +41,8 @@ class MiActividadController extends Controller
             return response()->json(['totalWeeks' => 0, 'performance' => $this->performanceVacio()]);
         }
         $filtro = (string) $request->query('filter', 'todo');
-        $sesiones = DB::table('entrenamiento.sesiones')->where('cliente_id', $id)->where('estado', 'COMPLETADA');
+        // Cuenta todo lo registrado (también sesiones en progreso), no solo las completadas.
+        $sesiones = DB::table('entrenamiento.sesiones')->where('cliente_id', $id)->whereIn('estado', ['COMPLETADA', 'EN_PROGRESO']);
         if (preg_match('/^semana_(\d+)$/', $filtro, $m)) {
             $sesiones->where('semana', (int) $m[1]);
         }
@@ -79,7 +80,11 @@ class MiActividadController extends Controller
             'volumeEvolution' => $semanas->map(fn ($s, $i) => ['label' => 'S'.($i + 1), 'value' => $s['actualReps']])->all(),
             'comparisonEvolution' => $semanas->all()];
 
-        return response()->json(['totalWeeks' => 4, 'performance' => $performance]);
+        // Semanas reales del plan del cliente (antes fijo en 4).
+        $totalSemanas = (int) DB::table('entrenamiento.rutinas as r')->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
+            ->where('p.cliente_id', $id)->where('p.estado', 'ACTIVO')->max('r.semana');
+
+        return response()->json(['totalWeeks' => max(1, $totalSemanas), 'performance' => $performance]);
     }
 
     private function deportistaId(Request $request): ?int

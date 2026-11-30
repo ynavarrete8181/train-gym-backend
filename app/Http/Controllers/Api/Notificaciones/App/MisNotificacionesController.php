@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Notificaciones\App;
 
 use App\Http\Controllers\Controller;
 use App\Services\Seguridad\AvisoUsuarioService;

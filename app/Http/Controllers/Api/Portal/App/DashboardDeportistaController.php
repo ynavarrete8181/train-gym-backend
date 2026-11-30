@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Portal\App;
 
 use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;
@@ -13,6 +13,7 @@ class DashboardDeportistaController extends Controller
     public function __invoke(Request $request): JsonResponse
     {
         $usuario = $request->user();
+        app(\App\Services\Seguridad\UsuarioAppService::class)->registrarAcceso($usuario);
 
         // Nunca aceptar deportista_id de la app: el contexto es el usuario autenticado.
         $deportista = DB::table('clientes.deportistas')
@@ -30,13 +31,20 @@ class DashboardDeportistaController extends Controller
                 ->first(['m.id', 'm.estado', 'm.fecha_inicio', 'm.fecha_fin', 'm.sede_id', 'p.nombre as plan_nombre']);
 
             if ($registro) {
-                $renovacionImpaga = app(\App\Services\Membresias\MembresiaServicio::class)->renovacionIniciadaImpaga((int) $registro->id);
+                // Mismo estado que Mis membresías y la web (pase diario: vigente hoy / vigencia terminada).
+                $resumen = app(\App\Services\Membresias\MembresiaServicio::class)->resumenParaCliente((int) $registro->id);
+                $presentacion = $resumen['estado_presentacion'] ?? ['codigo' => $registro->estado, 'label' => $registro->estado];
                 $membresia = [
                     'id' => $registro->id,
                     'nombre' => $registro->plan_nombre,
                     'estado' => $registro->estado,
-                    'estado_consulta' => $renovacionImpaga && $registro->estado === 'ACTIVA'
-                        ? 'PENDIENTE_PAGO' : $registro->estado,
+                    // estado_consulta se mantiene para versiones instaladas de la app.
+                    'estado_consulta' => match ($presentacion['codigo']) {
+                        'VIGENTE_HOY' => 'ACTIVA',
+                        'VIGENCIA_TERMINADA' => 'VENCIDA',
+                        default => $presentacion['codigo'],
+                    },
+                    'estado_presentacion' => $presentacion,
                     'fecha_inicio' => $registro->fecha_inicio,
                     'fecha_fin' => $registro->fecha_fin,
                     'sede_id' => $registro->sede_id,

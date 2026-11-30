@@ -448,4 +448,37 @@ class EntrenamientoServicio
 
         return $serie->carga_fija !== null ? (float) $serie->carga_fija : null;
     }
+
+    /** Marcas actuales (último RM por ejercicio, misma regla que la pizarra), más reciente primero. */
+    public function marcasActuales(int $clienteId): \Illuminate\Support\Collection
+    {
+        $ultimos = $this->ultimosRmPorEjercicio($clienteId);
+        $nombres = DB::table('entrenamiento.ejercicios')->whereIn('id', $ultimos->keys())->pluck('nombre', 'id');
+
+        return $ultimos->map(fn (object $rm, $ejercicioId): object => (object) [
+            'ejercicio' => $nombres->get($ejercicioId),
+            'rm_estimado' => $rm->rm_estimado,
+            'fecha_registro' => $rm->fecha_registro,
+        ])->sortByDesc('fecha_registro')->values();
+    }
+
+    /** Sesiones de entrenamiento de hoy en adelante que siguen pendientes. */
+    public function sesionesProgramadas(int $clienteId): \Illuminate\Support\Collection
+    {
+        return DB::table('entrenamiento.sesiones as se')
+            ->where('se.cliente_id', $clienteId)
+            ->whereDate('se.fecha_programada', '>=', now('America/Guayaquil')->toDateString())
+            ->whereNotIn('se.estado', ['COMPLETADA', 'CANCELADA'])
+            ->orderBy('se.fecha_programada')
+            ->get(['se.id', 'se.fecha_programada as fecha', 'se.nombre as titulo', 'se.dia', 'se.semana', 'se.estado']);
+    }
+
+    /** Cumplimiento: sesiones completadas sobre el total asignado. */
+    public function cumplimientoSesiones(int $clienteId): array
+    {
+        $total = DB::table('entrenamiento.sesiones')->where('cliente_id', $clienteId)->count();
+        $completadas = DB::table('entrenamiento.sesiones')->where('cliente_id', $clienteId)->where('estado', 'COMPLETADA')->count();
+
+        return ['sesiones_completadas' => $completadas, 'sesiones_total' => $total, 'cumplimiento' => $total ? round($completadas / $total * 100) : 0];
+    }
 }

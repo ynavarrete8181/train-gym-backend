@@ -382,4 +382,13 @@ class AccesoServicio
         $booleanos = collect(is_array($valor) ? $valor : [$valor])->map(fn ($item) => filter_var($item, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE))->filter(fn ($item) => $item !== null)->values();
         if ($booleanos->isNotEmpty()) $query->whereIn($columna, $booleanos->all());
     }
+
+    /** Asistencias de un cliente para su portal en la app (más reciente primero). */
+    public function asistenciasDelCliente(int $clienteId): \Illuminate\Support\Collection
+    {
+        return DB::table('acceso.asistencias as a')
+            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'a.sede_id')
+            ->where('a.cliente_id', $clienteId)->orderByDesc('a.fecha_hora')
+            ->get(['a.id', 'a.fecha_hora', 'a.tipo', 'a.metodo', 'a.estado', 'a.observaciones', 's.nombre as sede']);
+    }
 }

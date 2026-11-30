@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Notificaciones;
+namespace App\Http\Controllers\Api\Notificaciones\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;

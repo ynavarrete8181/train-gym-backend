@@ -1,35 +1,30 @@
 <?php
 
-namespace App\Http\Controllers\Api\Notificaciones;
+namespace App\Services\Notificaciones;
 
-use App\Http\Controllers\Controller;
 use App\Services\Auditoria\AuditoriaServicio;
-use App\Services\Notificaciones\ContenidoCorreoService;
-use App\Support\ApiResponse;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
-class PlantillaCorreoController extends Controller
+/** Plantillas de correo (Notificaciones → Plantillas de la web). */
+class PlantillaCorreoService
 {
     public function __construct(private readonly ContenidoCorreoService $contenido, private readonly AuditoriaServicio $auditoria) {}
 
-    public function index(): JsonResponse
+    public function listar()
     {
-        return ApiResponse::exito('Plantillas consultadas.', DB::table('notificaciones.plantillas as p')->leftJoin('notificaciones.evento_plantilla as ep', fn ($j) => $j->on('ep.plantilla_id', '=', 'p.id')->where('ep.activo', true))->leftJoin('notificaciones.eventos as e', 'e.id', '=', 'ep.evento_id')->select('p.*', 'e.codigo as evento_codigo', 'e.nombre as evento_nombre', DB::raw('COALESCE(ep.predeterminada, false) as predeterminada'))->orderBy('p.nombre')->get()->map(fn ($p) => tap($p, fn ($x) => $x->variables = is_string($x->variables) ? json_decode($x->variables, true) : $x->variables)));
+        return DB::table('notificaciones.plantillas as p')->leftJoin('notificaciones.evento_plantilla as ep', fn ($j) => $j->on('ep.plantilla_id', '=', 'p.id')->where('ep.activo', true))->leftJoin('notificaciones.eventos as e', 'e.id', '=', 'ep.evento_id')->select('p.*', 'e.codigo as evento_codigo', 'e.nombre as evento_nombre', DB::raw('COALESCE(ep.predeterminada, false) as predeterminada'))->orderBy('p.nombre')->get()->map(fn ($p) => tap($p, fn ($x) => $x->variables = is_string($x->variables) ? json_decode($x->variables, true) : $x->variables));
     }
 
-    public function eventos(): JsonResponse
+    public function eventos()
     {
-        return ApiResponse::exito('Eventos consultados.', DB::table('notificaciones.eventos')->where('activo', true)->orderBy('nombre')->get(['codigo', 'nombre', 'descripcion']));
+        return DB::table('notificaciones.eventos')->where('activo', true)->orderBy('nombre')->get(['codigo', 'nombre', 'descripcion']);
     }
 
-    public function guardar(Request $request, ?int $id = null): JsonResponse
+    /** Guarda una plantilla ya validada en su forma; aplica las reglas de negocio y audita. */
+    public function guardar(array $d, ?int $id = null): object
     {
-        $d = $request->validate(['nombre' => ['required', 'string', 'max:160'], 'tipo' => ['required', Rule::in(['COMUNICADO', 'ACCESO', 'RESTABLECIMIENTO', 'AUTOMATICA'])], 'evento_codigo' => ['nullable', 'string', 'max:100'], 'predeterminada' => ['nullable', 'boolean'], 'asunto' => ['required', 'string', 'max:255'], 'cuerpo_html' => ['required', 'string'], 'cuerpo_texto' => ['nullable', 'string'], 'variables' => ['nullable', 'array'], 'variables.*' => ['string', 'max:80'], 'activo' => ['required', 'boolean']]);
         $d['codigo'] = match ($d['tipo']) {
             'ACCESO' => 'INVITACION_USUARIO',
             'RESTABLECIMIENTO' => 'RESTABLECIMIENTO_CLAVE',
@@ -98,16 +93,15 @@ class PlantillaCorreoController extends Controller
             'datos_despues' => $despues,
         ]);
 
-        return ApiResponse::exito('Plantilla guardada.', $despues);
+        return $despues;
     }
 
-    public function vistaPrevia(Request $request): JsonResponse
+    public function vistaPrevia(array $d): array
     {
-        $d = $request->validate(['asunto' => ['required', 'string'], 'cuerpo_html' => ['required', 'string'], 'cuerpo_texto' => ['nullable', 'string'], 'variables' => ['nullable', 'array']]);
         $v = $d['variables'] ?? [];
         $render = fn (string $t) => preg_replace_callback('/{{\s*([a-zA-Z0-9_]+)\s*}}/', fn ($m) => e($v[$m[1]] ?? $m[0]), $t);
 
-        return ApiResponse::exito('Vista previa generada.', ['asunto' => $render($d['asunto']), 'cuerpo_html' => $render($this->contenido->sanitizarHtml($d['cuerpo_html'])), 'cuerpo_texto' => $render(trim((string) ($d['cuerpo_texto'] ?? '')) ?: $this->contenido->generarTexto($d['cuerpo_html']))]);
+        return ['asunto' => $render($d['asunto']), 'cuerpo_html' => $render($this->contenido->sanitizarHtml($d['cuerpo_html'])), 'cuerpo_texto' => $render(trim((string) ($d['cuerpo_texto'] ?? '')) ?: $this->contenido->generarTexto($d['cuerpo_html']))];
     }
 
     private function generarCodigo(string $tipo, string $nombre): string

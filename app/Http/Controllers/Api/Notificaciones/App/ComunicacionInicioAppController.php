@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Notificaciones;
+namespace App\Http\Controllers\Api\Notificaciones\App;
 
 use App\Http\Controllers\Controller;
 use App\Support\ApiResponse;

@@ -24,24 +24,7 @@ class MisReservasController extends Controller
     public function index(Request $request): JsonResponse
     {
         $deportistaId = $this->deportistaId($request);
-        $items = DB::table('agenda.reservas_dia as r')
-            ->join('servicios.servicios as sv', 'sv.id', '=', 'r.servicio_id')
-            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'r.sede_id')
-            ->where('r.cliente_id', $deportistaId)->orderByDesc('r.fecha')->orderBy('r.hora_inicio')
-            ->get(['r.id', 'r.fecha', 'r.hora_inicio', 'r.hora_fin', 'r.estado', 'r.observaciones', 'r.sede_id', 'r.cancelacion_tardia', 'sv.nombre as servicio_nombre', 's.nombre as sede_nombre'])
-            ->map(function ($r): array {
-                $estado = $r->estado === 'CONFIRMADA' ? 'RESERVADA' : $r->estado;
-
-                return array_merge((array) $r, [
-                    'id' => (int) $r->id, 'sede_id' => $r->sede_id ? (int) $r->sede_id : null,
-                    'estado' => $estado,
-                    'cancelacion_tardia' => (bool) $r->cancelacion_tardia,
-                    'estado_nombre' => match ($estado) {
-                        'ASISTIO' => 'Asistió', 'NO_ASISTIO' => 'No asistió',
-                        'CANCELADA' => $r->cancelacion_tardia ? 'Cancelada tarde' : 'Cancelada', default => 'Pendiente',
-                    },
-                ]);
-            });
+        $items = $this->reservas->reservasDelCliente((int) $deportistaId);
 
         return response()->json($items);
     }

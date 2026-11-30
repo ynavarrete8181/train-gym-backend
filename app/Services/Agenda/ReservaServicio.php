@@ -247,4 +247,37 @@ class ReservaServicio
         return (bool) DB::table('agenda.horarios_servicio as h')->join('servicios.servicios as sv', 'sv.id', '=', 'h.servicio_id')
             ->where('h.id', $horarioId)->value('sv.requiere_reserva');
     }
+
+    /** Estados de una reserva que sigue programada (aún no se cumple ni se cancela). */
+    public const ESTADOS_PROGRAMADA = ['RESERVADA', 'CONFIRMADA'];
+
+    /**
+     * Reservas de un cliente para la app. Con $soloProgramadas, solo las de
+     * hoy en adelante que siguen programadas (Mi calendario).
+     */
+    public function reservasDelCliente(int $clienteId, bool $soloProgramadas = false): \Illuminate\Support\Collection
+    {
+        return DB::table('agenda.reservas_dia as r')
+            ->join('servicios.servicios as sv', 'sv.id', '=', 'r.servicio_id')
+            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'r.sede_id')
+            ->where('r.cliente_id', $clienteId)
+            ->when($soloProgramadas, fn ($q) => $q
+                ->whereDate('r.fecha', '>=', now('America/Guayaquil')->toDateString())
+                ->whereIn('r.estado', self::ESTADOS_PROGRAMADA))
+            ->orderByDesc('r.fecha')->orderBy('r.hora_inicio')
+            ->get(['r.id', 'r.fecha', 'r.hora_inicio', 'r.hora_fin', 'r.estado', 'r.observaciones', 'r.sede_id', 'r.cancelacion_tardia', 'sv.nombre as servicio_nombre', 's.nombre as sede_nombre'])
+            ->map(function ($r): array {
+                $estado = $r->estado === 'CONFIRMADA' ? 'RESERVADA' : $r->estado;
+
+                return array_merge((array) $r, [
+                    'id' => (int) $r->id, 'sede_id' => $r->sede_id ? (int) $r->sede_id : null,
+                    'estado' => $estado,
+                    'cancelacion_tardia' => (bool) $r->cancelacion_tardia,
+                    'estado_nombre' => match ($estado) {
+                        'ASISTIO' => 'Asistió', 'NO_ASISTIO' => 'No asistió',
+                        'CANCELADA' => $r->cancelacion_tardia ? 'Cancelada tarde' : 'Cancelada', default => 'Pendiente',
+                    },
+                ]);
+            });
+    }
 }

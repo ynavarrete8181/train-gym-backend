@@ -1,12 +1,12 @@
 <?php
 
-use App\Http\Controllers\Api\Notificaciones\ActivarCuentaController;
-use App\Http\Controllers\Api\Notificaciones\CampaniaNotificacionController;
-use App\Http\Controllers\Api\Notificaciones\ComunicacionInicioAppController;
-use App\Http\Controllers\Api\Notificaciones\DispositivoPushController;
-use App\Http\Controllers\Api\Notificaciones\NotificacionUsuarioController;
-use App\Http\Controllers\Api\Notificaciones\PlantillaCorreoController;
-use App\Http\Controllers\Api\Notificaciones\PresenciaAppController;
+use App\Http\Controllers\Api\Notificaciones\Web\ActivarCuentaController;
+use App\Http\Controllers\Api\Notificaciones\Web\CampaniaNotificacionController;
+use App\Http\Controllers\Api\Notificaciones\App\ComunicacionInicioAppController;
+use App\Http\Controllers\Api\Notificaciones\App\DispositivoPushController;
+use App\Http\Controllers\Api\Notificaciones\Web\NotificacionUsuarioController;
+use App\Http\Controllers\Api\Notificaciones\Web\PlantillaCorreoController;
+use App\Http\Controllers\Api\Notificaciones\App\PresenciaAppController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/notificaciones/activar-cuenta', ActivarCuentaController::class)->middleware('throttle:10,1');

@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Controllers\Api\Entrenamiento\EntrenamientoControlador;
-use App\Http\Controllers\Api\Entrenamiento\PruebasRendimientoControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\EntrenamientoControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PruebasRendimientoControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): void {

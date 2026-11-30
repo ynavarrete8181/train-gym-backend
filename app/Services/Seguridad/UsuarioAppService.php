@@ -50,6 +50,23 @@ class UsuarioAppService
         });
     }
 
+    /**
+     * Marca que el usuario usa la app cada vez que entra (el Inicio lo llama).
+     * Sin esto, el canal "Carrusel app" de Comunicados no tiene destinatarios.
+     * Si ya está registrado, conserva la plataforma y versión informadas.
+     */
+    public function registrarAcceso(User $usuario): void
+    {
+        $actualizados = DB::table('seguridad.usuarios_app')->where('usuario_id', $usuario->id)
+            ->update(['activo' => true, 'ultimo_acceso_at' => now(), 'updated_at' => now()]);
+
+        if ($actualizados === 0) {
+            $this->registrar($usuario, null, null);
+        } else {
+            DB::table('seguridad.users')->where('id', $usuario->id)->update(['ultimo_acceso_app_at' => now()]);
+        }
+    }
+
     private function tipoDesdeRol(string $rol): string
     {
         $rol = mb_strtoupper($rol);

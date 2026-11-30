@@ -74,26 +74,27 @@ class EntrenamientoServicio
     {
         $plan = DB::table('entrenamiento.planes as p')
             ->join('clientes.deportistas as d', 'd.id', '=', 'p.cliente_id')
-            ->join('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
+            ->leftJoin('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
+            ->leftJoin('personas.personas as pu', 'pu.id', '=', 'd.persona_id')
             ->where('p.id', $planId)
-            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', 'u.name as deportista_nombre', 'd.codigo_deportista']);
+            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', DB::raw('COALESCE(pu.nombre_completo, u.name, d.codigo_deportista) as deportista_nombre'), 'd.codigo_deportista']);
         abort_unless($plan, 404, 'Plan no encontrado.');
 
+        $ultimosRm = null;
         $rutinas = DB::table('entrenamiento.rutinas as r')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')
             ->where('r.plan_id', $planId)->where('r.semana', $semana)->where('r.dia', $dia)
             ->orderBy('r.bloque')->orderBy('r.orden')
             ->get(['r.*', 'e.nombre as ejercicio_nombre', 'e.grupo_muscular', 'e.equipamiento'])
-            ->map(function ($rutina) use ($plan): array {
-                $rm = DB::table('entrenamiento.rm_registros')->where('cliente_id', $plan->cliente_id)
-                    ->where('ejercicio_id', $rutina->ejercicio_id)->orderByDesc('fecha_registro')->orderByDesc('id')->value('rm_estimado');
+            ->map(function ($rutina) use ($plan, &$ultimosRm): array {
+                $ultimosRm ??= $this->ultimosRmPorEjercicio((int) $plan->cliente_id);
+                $rmFila = $ultimosRm->get($rutina->ejercicio_id);
+                $rm = $rmFila ? (float) $rmFila->rm_estimado : null;
                 $series = DB::table('entrenamiento.rutina_series')->where('rutina_id', $rutina->id)->orderBy('numero_serie')->get()
                     ->map(function ($serie) use ($rm): array {
-                        $kg = $serie->tipo_carga === 'PORCENTAJE_RM' && $rm && $serie->porcentaje_rm !== null
-                            ? round(((float) $rm * (float) $serie->porcentaje_rm) / 100, 2)
-                            : ($serie->carga_fija !== null ? (float) $serie->carga_fija : null);
+                        $kg = $this->cargaSerie($serie, $rm);
 
-                        return array_merge((array) $serie, ['carga_kg' => $kg, 'carga_lb' => $kg !== null ? round($kg * 2.2046226218, 2) : null]);
+                        return array_merge((array) $serie, ['carga_kg' => $kg, 'carga_lb' => $kg !== null ? round($kg * self::KG_A_LB, 2) : null]);
                     })->values();
                 $transferencias = DB::table('entrenamiento.rutina_transferencias as t')
                     ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
@@ -125,7 +126,8 @@ class EntrenamientoServicio
         $asistentes = DB::table('membresias.membresias as m')
             ->join('membresias.planes as pl', 'pl.id', '=', 'm.plan_id')
             ->join('clientes.deportistas as d', 'd.id', '=', 'm.deportista_id')
-            ->join('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
+            ->leftJoin('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
+            ->leftJoin('personas.personas as pu', 'pu.id', '=', 'd.persona_id')
             ->leftJoin('acceso.asistencias as a', function ($join) use ($fecha): void {
                 $join->on('a.membresia_id', '=', 'm.id')->whereRaw(FechaNegocio::diaSql('a.fecha_hora').' = ?', [$fecha]);
             })
@@ -133,7 +135,7 @@ class EntrenamientoServicio
             ->where(function ($q): void {
                 $q->where('pl.tipo_producto', 'PASE_DIARIO')->orWhere('pl.nombre', 'ILIKE', '%pizarra%');
             })
-            ->orderBy('u.name')->get(['m.id as membresia_id', 'u.name', 'd.codigo_deportista', 'pl.nombre as membresia', 'a.fecha_hora as ingreso_at'])
+            ->orderByRaw('COALESCE(pu.nombre_completo, u.name)')->get(['m.id as membresia_id', DB::raw('COALESCE(pu.nombre_completo, u.name, d.codigo_deportista) as name'), 'd.codigo_deportista', 'pl.nombre as membresia', 'a.fecha_hora as ingreso_at'])
             ->unique('membresia_id')->values();
 
         return ['pizarra' => $pizarra, 'ejercicios' => $ejercicios, 'asistentes' => $asistentes, 'fecha' => $fecha];
@@ -143,16 +145,17 @@ class EntrenamientoServicio
     {
         $query = DB::table('entrenamiento.planes')
             ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->leftJoin('seguridad.users as entrenadores', 'entrenamiento.planes.entrenador_id', '=', 'entrenadores.id')
-            ->select('entrenamiento.planes.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre');
+            ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre');
 
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
         }
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['entrenamiento.planes.nombre', 'clientes.name', 'entrenadores.name', 'entrenamiento.planes.estado']);
-        $this->filtrarTexto($query, 'clientes.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['entrenamiento.planes.nombre', 'COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)', 'entrenadores.name', 'entrenamiento.planes.estado']);
+        $this->filtrarTexto($query, DB::raw('COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)'), $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'entrenadores.name', $filtros['entrenador'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.planes.estado', $filtros['estado'] ?? null);
 
@@ -170,8 +173,9 @@ class EntrenamientoServicio
             ->join('entrenamiento.planes', 'entrenamiento.rutinas.plan_id', '=', 'entrenamiento.planes.id')
             ->join('entrenamiento.ejercicios', 'entrenamiento.rutinas.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
             ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', 'clientes.name as cliente_nombre', 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
+            ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
 
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
@@ -180,7 +184,7 @@ class EntrenamientoServicio
             $query->where('entrenamiento.rutinas.plan_id', $filtros['plan_id']);
         }
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['entrenamiento.planes.nombre', 'clientes.name', 'entrenamiento.ejercicios.nombre', 'entrenamiento.rutinas.dia', 'entrenamiento.rutinas.bloque']);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['entrenamiento.planes.nombre', 'COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)', 'entrenamiento.ejercicios.nombre', 'entrenamiento.rutinas.dia', 'entrenamiento.rutinas.bloque']);
         $this->filtrarTexto($query, 'entrenamiento.planes.nombre', $filtros['plan'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.ejercicios.nombre', $filtros['ejercicio'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.rutinas.dia', $filtros['dia'] ?? null);
@@ -198,16 +202,17 @@ class EntrenamientoServicio
     {
         $query = DB::table('entrenamiento.rm_registros')
             ->join('clientes.deportistas', 'entrenamiento.rm_registros.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->join('entrenamiento.ejercicios', 'entrenamiento.rm_registros.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
-            ->select('entrenamiento.rm_registros.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
+            ->select('entrenamiento.rm_registros.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
 
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.rm_registros.cliente_id', $filtros['cliente_id']);
         }
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['clientes.name', 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre', 'entrenamiento.rm_registros.tipo_registro']);
-        $this->filtrarTexto($query, 'clientes.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)', 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre', 'entrenamiento.rm_registros.tipo_registro']);
+        $this->filtrarTexto($query, DB::raw('COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)'), $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.ejercicios.nombre', $filtros['ejercicio'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.rm_registros.tipo_registro', $filtros['tipo'] ?? null);
 
@@ -240,15 +245,16 @@ class EntrenamientoServicio
     {
         $query = DB::table('entrenamiento.progresos_corporales')
             ->join('clientes.deportistas', 'entrenamiento.progresos_corporales.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->select('entrenamiento.progresos_corporales.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista');
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
+            ->select('entrenamiento.progresos_corporales.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista');
 
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.progresos_corporales.cliente_id', $filtros['cliente_id']);
         }
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['clientes.name', 'clientes.deportistas.codigo_deportista']);
-        $this->filtrarTexto($query, 'clientes.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)', 'clientes.deportistas.codigo_deportista']);
+        $this->filtrarTexto($query, DB::raw('COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)'), $filtros['cliente'] ?? null);
 
         return $query->orderByDesc('entrenamiento.progresos_corporales.fecha_registro')->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
     }
@@ -264,8 +270,9 @@ class EntrenamientoServicio
     {
         return DB::table('entrenamiento.progresos_corporales')
             ->join('clientes.deportistas', 'entrenamiento.progresos_corporales.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->select('entrenamiento.progresos_corporales.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
+            ->select('entrenamiento.progresos_corporales.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista')
             ->where('entrenamiento.progresos_corporales.id', $id)->first();
     }
 
@@ -294,7 +301,7 @@ class EntrenamientoServicio
     public function catalogos(): array
     {
         return [
-            'clientes' => DB::table('clientes.deportistas')->join('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', 'seguridad.users.name as nombre']),
+            'clientes' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->orderByRaw('COALESCE(pcli.nombre_completo, seguridad.users.name)')->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', DB::raw('COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')]),
             'entrenadores' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['seguridad.users.id', 'seguridad.users.name as nombre']),
             'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular']),
             'planes' => DB::table('entrenamiento.planes')->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
@@ -307,7 +314,7 @@ class EntrenamientoServicio
             'nombre' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'grupo' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('grupo_muscular')->pluck('grupo_muscular')->values(),
             'equipamiento' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('equipamiento')->pluck('equipamiento')->values(),
-            'cliente' => DB::table('clientes.deportistas')->join('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->distinct()->orderBy('seguridad.users.name')->pluck('seguridad.users.name')->values(),
+            'cliente' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->selectRaw('DISTINCT COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')->orderBy('nombre')->pluck('nombre')->values(),
             'entrenador' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->distinct()->orderBy('seguridad.users.name')->pluck('seguridad.users.name')->values(),
             'plan' => DB::table('entrenamiento.planes')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'ejercicio' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
@@ -343,9 +350,10 @@ class EntrenamientoServicio
     {
         return DB::table('entrenamiento.planes')
             ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->leftJoin('seguridad.users as entrenadores', 'entrenamiento.planes.entrenador_id', '=', 'entrenadores.id')
-            ->select('entrenamiento.planes.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre')
+            ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre')
             ->where('entrenamiento.planes.id', $id)->first();
     }
 
@@ -355,8 +363,9 @@ class EntrenamientoServicio
             ->join('entrenamiento.planes', 'entrenamiento.rutinas.plan_id', '=', 'entrenamiento.planes.id')
             ->join('entrenamiento.ejercicios', 'entrenamiento.rutinas.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
             ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
-            ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', 'clientes.name as cliente_nombre', 'entrenamiento.ejercicios.nombre as ejercicio_nombre')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
+            ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'entrenamiento.ejercicios.nombre as ejercicio_nombre')
             ->where('entrenamiento.rutinas.id', $id)->first();
     }
 
@@ -364,9 +373,10 @@ class EntrenamientoServicio
     {
         return DB::table('entrenamiento.rm_registros')
             ->join('clientes.deportistas', 'entrenamiento.rm_registros.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
+            ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->join('entrenamiento.ejercicios', 'entrenamiento.rm_registros.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
-            ->select('entrenamiento.rm_registros.*', 'clientes.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre as ejercicio_nombre')
+            ->select('entrenamiento.rm_registros.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenamiento.ejercicios.nombre as ejercicio_nombre')
             ->where('entrenamiento.rm_registros.id', $id)->first();
     }
 
@@ -384,7 +394,7 @@ class EntrenamientoServicio
         });
     }
 
-    private function filtrarTexto($query, string $columna, mixed $valor): void
+    private function filtrarTexto($query, \Illuminate\Contracts\Database\Query\Expression|string $columna, mixed $valor): void
     {
         if (empty($valor)) {
             return;
@@ -410,5 +420,65 @@ class EntrenamientoServicio
         if ($booleanos->isNotEmpty()) {
             $query->whereIn($columna, $booleanos->all());
         }
+    }
+
+    /** Factor de conversión de kilos a libras. */
+    public const KG_A_LB = 2.2046226218;
+
+    /**
+     * Último RM del cliente por ejercicio: el de fecha más reciente y, si hay
+     * empate, el último registrado. Lo usan la pizarra (web) y Mi rutina (app).
+     */
+    public function ultimosRmPorEjercicio(int $clienteId): \Illuminate\Support\Collection
+    {
+        return DB::table('entrenamiento.rm_registros')
+            ->where('cliente_id', $clienteId)
+            ->orderBy('ejercicio_id')->orderByDesc('fecha_registro')->orderByDesc('id')
+            ->get(['ejercicio_id', 'rm_estimado', 'fecha_registro'])
+            ->unique('ejercicio_id')
+            ->keyBy('ejercicio_id');
+    }
+
+    /** Carga en kg de una serie: % del RM si la serie es por porcentaje, o la carga fija. */
+    public function cargaSerie(object $serie, ?float $rm): ?float
+    {
+        if ($serie->tipo_carga === 'PORCENTAJE_RM' && $rm && $serie->porcentaje_rm !== null) {
+            return round(($rm * (float) $serie->porcentaje_rm) / 100, 2);
+        }
+
+        return $serie->carga_fija !== null ? (float) $serie->carga_fija : null;
+    }
+
+    /** Marcas actuales (último RM por ejercicio, misma regla que la pizarra), más reciente primero. */
+    public function marcasActuales(int $clienteId): \Illuminate\Support\Collection
+    {
+        $ultimos = $this->ultimosRmPorEjercicio($clienteId);
+        $nombres = DB::table('entrenamiento.ejercicios')->whereIn('id', $ultimos->keys())->pluck('nombre', 'id');
+
+        return $ultimos->map(fn (object $rm, $ejercicioId): object => (object) [
+            'ejercicio' => $nombres->get($ejercicioId),
+            'rm_estimado' => $rm->rm_estimado,
+            'fecha_registro' => $rm->fecha_registro,
+        ])->sortByDesc('fecha_registro')->values();
+    }
+
+    /** Sesiones de entrenamiento de hoy en adelante que siguen pendientes. */
+    public function sesionesProgramadas(int $clienteId): \Illuminate\Support\Collection
+    {
+        return DB::table('entrenamiento.sesiones as se')
+            ->where('se.cliente_id', $clienteId)
+            ->whereDate('se.fecha_programada', '>=', now('America/Guayaquil')->toDateString())
+            ->whereNotIn('se.estado', ['COMPLETADA', 'CANCELADA'])
+            ->orderBy('se.fecha_programada')
+            ->get(['se.id', 'se.fecha_programada as fecha', 'se.nombre as titulo', 'se.dia', 'se.semana', 'se.estado']);
+    }
+
+    /** Cumplimiento: sesiones completadas sobre el total asignado. */
+    public function cumplimientoSesiones(int $clienteId): array
+    {
+        $total = DB::table('entrenamiento.sesiones')->where('cliente_id', $clienteId)->count();
+        $completadas = DB::table('entrenamiento.sesiones')->where('cliente_id', $clienteId)->where('estado', 'COMPLETADA')->count();
+
+        return ['sesiones_completadas' => $completadas, 'sesiones_total' => $total, 'cumplimiento' => $total ? round($completadas / $total * 100) : 0];
     }
 }

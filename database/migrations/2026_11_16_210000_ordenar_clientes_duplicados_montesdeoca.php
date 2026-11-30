@@ -2,12 +2,12 @@
 
 use App\Services\Auditoria\AuditoriaServicio;
 use App\Services\CuentasCobrar\CarteraServicio;
-use App\Services\Gimnasio\CodigoClienteServicio;
-use App\Services\Gimnasio\ContratoMembresiaServicio;
-use App\Services\Gimnasio\DeportistaServicio;
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
-use App\Services\Gimnasio\EmisionCuotasServicio;
-use App\Services\Gimnasio\HistorialComercialMembresiaServicio;
+use App\Services\Clientes\CodigoClienteServicio;
+use App\Services\Membresias\ContratoMembresiaServicio;
+use App\Services\Clientes\DeportistaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
+use App\Services\Membresias\EmisionCuotasServicio;
+use App\Services\Membresias\HistorialComercialMembresiaServicio;
 use App\Services\Configuracion\EstadoCatalogoServicio;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;

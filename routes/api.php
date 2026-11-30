@@ -1,20 +1,21 @@
 <?php
 
-use App\Http\Controllers\Api\App\DashboardDeportistaController;
-use App\Http\Controllers\Api\App\EjercicioDetalleController;
-use App\Http\Controllers\Api\App\MiAccesoController;
-use App\Http\Controllers\Api\App\MiActividadController;
-use App\Http\Controllers\Api\App\MiPortalController;
-use App\Http\Controllers\Api\App\MiRutinaController;
-use App\Http\Controllers\Api\App\MisFacturasController;
-use App\Http\Controllers\Api\App\MisMembresiasController;
-use App\Http\Controllers\Api\App\MisNotificacionesController;
-use App\Http\Controllers\Api\App\MisReservasController;
-use App\Http\Controllers\Api\App\PlanesDisponiblesController;
-use App\Http\Controllers\Api\App\RmTemporalController;
-use App\Http\Controllers\Api\App\TiendaProductosController;
+use App\Http\Controllers\Api\Portal\App\DashboardDeportistaController;
+use App\Http\Controllers\Api\Entrenamiento\App\EjercicioDetalleController;
+use App\Http\Controllers\Api\Acceso\App\MiAccesoController;
+use App\Http\Controllers\Api\Entrenamiento\App\MiActividadController;
+use App\Http\Controllers\Api\Portal\App\MiPortalController;
+use App\Http\Controllers\Api\Entrenamiento\App\MiRutinaController;
+use App\Http\Controllers\Api\Ventas\App\MisFacturasController;
+use App\Http\Controllers\Api\Membresias\App\MisMembresiasController;
+use App\Http\Controllers\Api\Notificaciones\App\MisNotificacionesController;
+use App\Http\Controllers\Api\Agenda\App\MisReservasController;
+use App\Http\Controllers\Api\Clientes\App\MisFichasController;
+use App\Http\Controllers\Api\Membresias\App\PlanesDisponiblesController;
+use App\Http\Controllers\Api\Entrenamiento\App\RmTemporalController;
+use App\Http\Controllers\Api\Ventas\App\TiendaProductosController;
 use App\Http\Controllers\Api\Auth\CambiarClaveTemporalController;
-use App\Http\Controllers\Api\Notificaciones\DispositivoPushController;
+use App\Http\Controllers\Api\Notificaciones\App\DispositivoPushController;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -59,9 +60,10 @@ Route::middleware('base.auth')
 
 Route::middleware('base.auth')->controller(MiActividadController::class)->group(function (): void {
     Route::get('app/rms', 'rms')->name('app.rms');
-    Route::get('app/fichas', 'fichas')->name('app.fichas');
     Route::get('app/progreso', 'progreso')->name('app.progreso');
 });
+
+Route::middleware('base.auth')->get('app/fichas', [MisFichasController::class, 'fichas'])->name('app.fichas');
 
 Route::middleware('base.auth')->get('app/portal', MiPortalController::class)->name('app.portal');
 

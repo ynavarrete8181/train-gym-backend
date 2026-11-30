@@ -1,6 +1,6 @@
 <?php
 
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;

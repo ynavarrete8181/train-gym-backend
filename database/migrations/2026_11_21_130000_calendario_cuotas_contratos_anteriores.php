@@ -1,9 +1,9 @@
 <?php
 
 use App\Services\Auditoria\AuditoriaServicio;
-use App\Services\Gimnasio\ContratoCuotasServicio;
-use App\Services\Gimnasio\EmisionCuotasServicio;
-use App\Services\Gimnasio\HistorialComercialMembresiaServicio;
+use App\Services\Membresias\ContratoCuotasServicio;
+use App\Services\Membresias\EmisionCuotasServicio;
+use App\Services\Membresias\HistorialComercialMembresiaServicio;
 use Carbon\Carbon;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;

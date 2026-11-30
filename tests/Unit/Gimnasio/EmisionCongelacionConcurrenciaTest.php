@@ -3,10 +3,10 @@
 namespace Tests\Unit\Gimnasio;
 
 use App\Services\CuentasCobrar\CarteraServicio;
-use App\Services\Gimnasio\CobroProgramadoMembresiaServicio;
-use App\Services\Gimnasio\DescuentoDeportistaServicio;
-use App\Services\Gimnasio\EmisionCuotasServicio;
-use App\Services\Gimnasio\MembresiaServicio;
+use App\Services\Membresias\CobroProgramadoMembresiaServicio;
+use App\Services\Membresias\DescuentoDeportistaServicio;
+use App\Services\Membresias\EmisionCuotasServicio;
+use App\Services\Membresias\MembresiaServicio;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use Tests\TestCase;
@@ -100,7 +100,7 @@ class EmisionCongelacionConcurrenciaTest extends TestCase
         DB::shouldReceive('transaction')->once()
             ->andReturnUsing(fn ($callback) => $callback());
 
-        $resultado = (new EmisionCuotasServicio(Mockery::mock(CarteraServicio::class), Mockery::mock(\App\Services\Gimnasio\DescuentoDeportistaServicio::class)))
+        $resultado = (new EmisionCuotasServicio(Mockery::mock(CarteraServicio::class), Mockery::mock(\App\Services\Membresias\DescuentoDeportistaServicio::class)))
             ->procesar('2026-11-02');
 
         $this->assertSame(0, $resultado['cuotas_emitidas']);

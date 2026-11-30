@@ -6,11 +6,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Schedule;
-use App\Services\Gimnasio\CobroProgramadoMembresiaServicio;
-use App\Services\Gimnasio\EmisionCuotasServicio;
-use App\Services\Gimnasio\ActualizarEstadosMembresiaServicio;
-use App\Services\Gimnasio\CicloVidaMembresiaServicio;
-use App\Services\Gimnasio\DiagnosticoConfiguracionInicialServicio;
+use App\Services\Membresias\CobroProgramadoMembresiaServicio;
+use App\Services\Membresias\EmisionCuotasServicio;
+use App\Services\Membresias\ActualizarEstadosMembresiaServicio;
+use App\Services\Membresias\CicloVidaMembresiaServicio;
+use App\Services\Configuracion\DiagnosticoConfiguracionInicialServicio;
 use App\Services\Alertas\AlertaOperativaServicio;
 use App\Services\Logs\LogRetencionServicio;
 use App\Services\Ventas\CierreAutomaticoCajaServicio;
@@ -157,7 +157,7 @@ Artisan::command('revive:actualizar-estados-membresias {--fecha=}', function (Ac
     return 0;
 })->purpose('Vence membresías fuera de vigencia y finaliza sus asignaciones de entrenador.');
 
-Artisan::command('revive:renovar-membresias-automaticas {--fecha=}', function (\App\Services\Gimnasio\RenovacionAutomaticaMembresiaServicio $servicio) {
+Artisan::command('revive:renovar-membresias-automaticas {--fecha=}', function (\App\Services\Membresias\RenovacionAutomaticaMembresiaServicio $servicio) {
     $resultado = $servicio->procesar($this->option('fecha') ?: null);
     $this->info("Renovación automática {$resultado['fecha']}: candidatas {$resultado['candidatas']}, renovadas " . count($resultado['renovadas']) . ', omitidas ' . count($resultado['omitidas']));
     foreach ($resultado['omitidas'] as $id => $motivo) {
@@ -452,3 +452,15 @@ Artisan::command('revive:configurar-submenus-membresias {--aplicar}', function (
     $this->info('Navegación actualizada. Conserva el menú padre y muestra «Planes».');
     return 0;
 })->purpose('Configura catálogos del ciclo de vida junto a Planes; la gestión individual permanece en Clientes.');
+
+Artisan::command('revive:marcar-reservas-no-asistidas', function (\App\Services\Agenda\ReservaSemanalServicio $servicio): int {
+    $resultado = $servicio->procesarNoAsistidas();
+    $this->info("Reservas revisadas: {$resultado['revisadas']} | no asistió: {$resultado['no_asistio']} | asistió (por acceso): {$resultado['asistio']}");
+
+    return 0;
+})->purpose('Marca No asistió las reservas sin llegada 30 minutos después de su inicio.');
+
+Schedule::command('revive:marcar-reservas-no-asistidas')
+    ->everyFiveMinutes()
+    ->timezone('America/Guayaquil')
+    ->withoutOverlapping();

@@ -50,7 +50,10 @@ class EntrenamientoServicio
                 'd.codigo_deportista',
                 'plan.nombre as plan_nombre',
                 DB::raw("COALESCE(NULLIF(TRIM(persona.nombre_completo), ''), usuario.name) as deportista_nombre"),
-                DB::raw('COUNT(DISTINCT se.id) as total_ejercicios')
+                DB::raw('COUNT(DISTINCT se.id) as total_ejercicios'),
+                // Avance que registra el cliente desde la app.
+                DB::raw('(SELECT COALESCE(SUM(x.series_objetivo), 0) FROM entrenamiento.sesiones_ejercicios x WHERE x.sesion_id = s.id) as series_planificadas'),
+                DB::raw('(SELECT COUNT(*) FROM entrenamiento.series_ejecutadas e JOIN entrenamiento.sesiones_ejercicios x ON x.id = e.sesion_ejercicio_id WHERE x.sesion_id = s.id AND e.completada) as series_completadas')
             )
             ->groupBy('s.id', 'd.codigo_deportista', 'plan.nombre', 'persona.nombre_completo', 'usuario.name');
 
@@ -90,7 +93,7 @@ class EntrenamientoServicio
                 $ultimosRm ??= $this->ultimosRmPorEjercicio((int) $plan->cliente_id);
                 $rmFila = $ultimosRm->get($rutina->ejercicio_id);
                 $rm = $rmFila ? (float) $rmFila->rm_estimado : null;
-                $series = DB::table('entrenamiento.rutina_series')->where('rutina_id', $rutina->id)->orderBy('numero_serie')->get()
+                $series = $this->filasSeries($rutina)
                     ->map(function ($serie) use ($rm): array {
                         $kg = $this->cargaSerie($serie, $rm);
 
@@ -139,6 +142,87 @@ class EntrenamientoServicio
             ->unique('membresia_id')->values();
 
         return ['pizarra' => $pizarra, 'ejercicios' => $ejercicios, 'asistentes' => $asistentes, 'fecha' => $fecha];
+    }
+
+    /**
+     * Guarda la pizarra general de una sede y fecha (una por día): cabecera y
+     * lista completa de ejercicios. La edita el entrenador desde la web y la
+     * ven en la app los clientes que no tienen un plan propio.
+     */
+    public function guardarPizarraGeneral(array $datos): array
+    {
+        $ejercicios = collect($datos['ejercicios'] ?? [])->values();
+        if ($ejercicios->pluck('ejercicio_id')->duplicates()->isNotEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['ejercicios' => 'Un ejercicio no puede repetirse en la misma pizarra.']);
+        }
+
+        DB::transaction(function () use ($datos, $ejercicios): void {
+            $antes = DB::table('entrenamiento.pizarras_generales')->where('sede_id', $datos['sede_id'])->whereDate('fecha', $datos['fecha'])->first();
+            DB::table('entrenamiento.pizarras_generales')->updateOrInsert(
+                ['sede_id' => $datos['sede_id'], 'fecha' => $datos['fecha']],
+                ['nombre' => $datos['nombre'], 'objetivo' => $datos['objetivo'] ?? null, 'estado' => 'ACTIVA', 'updated_at' => now()] + ($antes ? [] : ['created_at' => now()])
+            );
+            $pizarra = DB::table('entrenamiento.pizarras_generales')->where('sede_id', $datos['sede_id'])->whereDate('fecha', $datos['fecha'])->first();
+            DB::table('entrenamiento.pizarra_general_ejercicios')->where('pizarra_id', $pizarra->id)->delete();
+            foreach ($ejercicios as $i => $ejercicio) {
+                DB::table('entrenamiento.pizarra_general_ejercicios')->insert([
+                    'pizarra_id' => $pizarra->id,
+                    'ejercicio_id' => (int) $ejercicio['ejercicio_id'],
+                    'bloque' => $ejercicio['bloque'] ?? null,
+                    'orden' => $i + 1,
+                    'series' => (int) ($ejercicio['series'] ?? 1),
+                    'repeticiones' => $ejercicio['repeticiones'] ?? null,
+                    'tiempo_segundos' => $ejercicio['tiempo_segundos'] ?? null,
+                    'descanso_segundos' => $ejercicio['descanso_segundos'] ?? null,
+                    'indicaciones' => $ejercicio['indicaciones'] ?? null,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+            $this->auditar('entrenamiento', $antes ? 'ACTUALIZAR' : 'CREAR', 'entrenamiento.pizarras_generales', $pizarra->id, $antes, $pizarra);
+        });
+
+        return $this->obtenerPizarraGeneral((int) $datos['sede_id'], $datos['fecha']);
+    }
+
+    /** Copia la pizarra de un día a otro (misma sede o a otra) para no armarla desde cero. */
+    public function copiarPizarraGeneral(int $sedeOrigen, string $fechaOrigen, int $sedeDestino, string $fechaDestino): array
+    {
+        $origen = $this->obtenerPizarraGeneral($sedeOrigen, $fechaOrigen);
+        if (! $origen['pizarra']) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fecha_origen' => 'No hay pizarra en esa sede y fecha para copiar.']);
+        }
+
+        return $this->guardarPizarraGeneral([
+            'sede_id' => $sedeDestino, 'fecha' => $fechaDestino,
+            'nombre' => $origen['pizarra']->nombre, 'objetivo' => $origen['pizarra']->objetivo,
+            'ejercicios' => $origen['ejercicios']->map(fn ($e) => (array) $e)->all(),
+        ]);
+    }
+
+    /**
+     * Pizarra del día para la app: la de la sede de su pase o membresía
+     * vigente hoy. Sin acceso vigente hoy, no se muestra (la entrada la controla el pase).
+     */
+    public function pizarraDelDia(int $clienteId): array
+    {
+        $hoy = now('America/Guayaquil')->toDateString();
+        $membresia = DB::table('membresias.membresias as m')
+            ->join('membresias.planes as p', 'p.id', '=', 'm.plan_id')
+            ->where('m.deportista_id', $clienteId)->where('m.estado', 'ACTIVA')
+            ->whereDate('m.fecha_inicio', '<=', $hoy)->whereDate('m.fecha_fin', '>=', $hoy)
+            ->orderByDesc('m.fecha_inicio')
+            ->first(['m.id', 'm.sede_id', 'p.nombre']);
+        if (! $membresia) {
+            return ['estado' => 'SIN_ACCESO_HOY', 'mensaje' => 'Necesitas un pase o membresía vigente hoy para ver la pizarra del día.', 'pizarra' => null, 'ejercicios' => []];
+        }
+
+        $datos = $this->obtenerPizarraGeneral((int) $membresia->sede_id, $hoy);
+        if (! $datos['pizarra']) {
+            return ['estado' => 'SIN_PIZARRA', 'mensaje' => 'Todavía no se publica la pizarra de hoy en tu sede.', 'pizarra' => null, 'ejercicios' => []];
+        }
+
+        // Sin la lista de asistentes: es información de otros clientes.
+        return ['estado' => 'DISPONIBLE', 'fecha' => $hoy, 'membresia' => $membresia->nombre, 'pizarra' => $datos['pizarra'], 'ejercicios' => $datos['ejercicios']->values()];
     }
 
     public function listarPlanes(array $filtros)
@@ -447,6 +531,81 @@ class EntrenamientoServicio
         }
 
         return $serie->carga_fija !== null ? (float) $serie->carga_fija : null;
+    }
+
+    /**
+     * Series de una rutina. Si el entrenador no detalló cada serie (la web
+     * carga la rutina con series, repeticiones y carga), se arman a partir de
+     * la rutina para que la pizarra, Mi rutina y el RM temporal muestren lo mismo.
+     */
+    public function filasSeries(object $rutina): \Illuminate\Support\Collection
+    {
+        $filas = DB::table('entrenamiento.rutina_series')->where('rutina_id', $rutina->id)->orderBy('numero_serie')->get();
+        if ($filas->isNotEmpty()) {
+            return $filas;
+        }
+
+        $porcentaje = $rutina->tipo_carga === 'PORCENTAJE_RM';
+
+        return collect(range(1, max(1, (int) $rutina->series)))->map(fn (int $n): object => (object) [
+            'numero_serie' => $n,
+            'tipo_carga' => $rutina->tipo_carga,
+            'porcentaje_rm' => $porcentaje ? $rutina->carga_objetivo : null,
+            'repeticiones' => $rutina->repeticiones,
+            'descanso_segundos' => $rutina->descanso_segundos,
+            'rpe' => $rutina->tipo_carga === 'RPE' && is_numeric($rutina->carga_objetivo) ? $rutina->carga_objetivo : null,
+            'carga_fija' => ! $porcentaje && $rutina->tipo_carga !== 'RPE' && is_numeric($rutina->carga_objetivo) ? $rutina->carga_objetivo : null,
+        ]);
+    }
+
+    /** Series en el formato de la app (Mi rutina y RM temporal), con la carga en kg/lb y los discos por lado. */
+    public function seriesParaApp(object $rutina, ?float $rm, ?string $origen): array
+    {
+        $equipamiento = $rutina->equipamiento ?? DB::table('entrenamiento.ejercicios')->where('id', $rutina->ejercicio_id)->value('equipamiento');
+        $conBarra = str_contains(mb_strtolower((string) $equipamiento), 'barra');
+
+        return $this->filasSeries($rutina)->map(function (object $serie) use ($rm, $origen, $conBarra): array {
+            $kg = $this->cargaSerie($serie, $rm);
+            // Con barra, la carga se redondea a lo que se puede armar con discos (múltiplos de 2.5 kg).
+            $cargable = $kg !== null && $conBarra ? round($kg / 2.5) * 2.5 : $kg;
+            $lb = $cargable !== null ? round($cargable * self::KG_A_LB, 2) : null;
+            $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
+
+            return [
+                'numero_serie' => (int) $serie->numero_serie,
+                'tipo_carga' => $serie->tipo_carga,
+                'porcentaje_rm' => $porcentaje,
+                'reps' => $serie->repeticiones,
+                'descanso_segundos' => $serie->descanso_segundos,
+                'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
+                'carga_kg' => $kg,
+                'carga_lb' => $kg !== null ? round($kg * self::KG_A_LB, 2) : null,
+                'target_load' => $cargable,
+                'prescripcion_carga' => [
+                    'carga_exacta' => $kg,
+                    'carga_redondeada' => $cargable,
+                    'carga_libras' => $lb,
+                    'rm_usado' => $rm,
+                    'rm_origen' => $rm !== null ? $origen : null,
+                ] + ($conBarra ? $this->armadoBarra($cargable) : ['barra_kg' => null, 'discos_por_lado' => []]),
+            ];
+        })->values()->all();
+    }
+
+    /** Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga. */
+    public function armadoBarra(?float $kg, float $barra = 20.0): array
+    {
+        $porLado = $kg !== null ? max(0, ($kg - $barra) / 2) : 0;
+        $discos = [];
+        foreach ([25, 20, 15, 10, 5, 2.5, 1.25] as $peso) {
+            $cantidad = (int) floor(($porLado + 0.0001) / $peso);
+            if ($cantidad > 0) {
+                $discos[] = ['peso' => $peso, 'cantidad' => $cantidad];
+                $porLado -= $cantidad * $peso;
+            }
+        }
+
+        return ['barra_kg' => $barra, 'discos_por_lado' => $discos];
     }
 
     /** Marcas actuales (último RM por ejercicio, misma regla que la pizarra), más reciente primero. */

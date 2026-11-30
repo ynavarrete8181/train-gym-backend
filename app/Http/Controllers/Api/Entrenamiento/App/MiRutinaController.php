@@ -27,6 +27,8 @@ class MiRutinaController extends Controller
             return $this->vacio('SIN_DEPORTISTA', 'La cuenta no tiene un deportista vinculado.');
         }
 
+        // Membresía vigente solo como dato informativo: el plan propio se ve aunque
+        // hoy no tenga pase (la entrada al gimnasio la controla el pase/QR).
         $membresia = DB::table('membresias.membresias as m')
             ->join('membresias.planes as p', 'p.id', '=', 'm.plan_id')
             ->where('m.deportista_id', $deportista->id)
@@ -36,10 +38,6 @@ class MiRutinaController extends Controller
             ->orderByRaw("CASE WHEN p.tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")
             ->orderByDesc('m.fecha_inicio')
             ->first(['m.id', 'm.plan_id', 'm.fecha_inicio', 'm.fecha_fin', 'p.nombre as membresia_nombre']);
-
-        if (! $membresia) {
-            return $this->vacio('SIN_MEMBRESIA_VIGENTE', 'Necesitas una membresía activa y vigente para acceder a tu rutina.');
-        }
 
         // El modelo de entrenamiento actual relaciona el plan con el deportista,
         // no directamente con la membresía. Se aplica la condición comercial
@@ -59,7 +57,11 @@ class MiRutinaController extends Controller
             return $this->vacio('SIN_PLAN_ENTRENAMIENTO', 'Todavía no tienes un plan de entrenamiento activo configurado.');
         }
 
-        $semana = (int) ($datos['semana'] ?? 1);
+        $totalSemanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $plan->id)->max('semana'));
+        // Sin semana elegida, se abre la semana en curso según el inicio del plan.
+        $semanaEnCurso = intdiv((int) \Illuminate\Support\Carbon::parse($plan->fecha_inicio)->startOfDay()
+            ->diffInDays(now('America/Guayaquil')->startOfDay()), 7) + 1;
+        $semana = (int) ($datos['semana'] ?? min($totalSemanas, max(1, $semanaEnCurso)));
         $dia = $datos['dia'] ?? mb_strtoupper(now()->locale('es')->isoFormat('dddd'));
         $dia = strtr($dia, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
 
@@ -83,29 +85,8 @@ class MiRutinaController extends Controller
             ])->map(function ($r) use ($ultimosRm, $entrenamiento): array {
                 $rm = $ultimosRm->get($r->ejercicio_id);
                 $porcentaje = $r->tipo_carga === 'PORCENTAJE_RM' ? (float) $r->carga_objetivo : null;
-                $seriesPlanificadas = DB::table('entrenamiento.rutina_series')
-                    ->where('rutina_id', $r->id)->orderBy('numero_serie')->get()
-                    ->map(function ($serie) use ($rm, $entrenamiento): array {
-                        $porcentajeSerie = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
-                        $kg = $entrenamiento->cargaSerie($serie, $rm ? (float) $rm->rm_estimado : null);
-
-                        return [
-                            'numero_serie' => (int) $serie->numero_serie,
-                            'tipo_carga' => $serie->tipo_carga,
-                            'porcentaje_rm' => $porcentajeSerie,
-                            'reps' => $serie->repeticiones,
-                            'descanso_segundos' => $serie->descanso_segundos,
-                            'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
-                            'carga_kg' => $kg,
-                            'carga_lb' => $kg !== null ? round($kg * 2.2046226218, 2) : null,
-                            'prescripcion_carga' => [
-                                'carga_redondeada' => $kg,
-                                'carga_libras' => $kg !== null ? round($kg * 2.2046226218, 2) : null,
-                                'rm_usado' => $rm ? (float) $rm->rm_estimado : null,
-                                'rm_origen' => $rm ? 'ultimo_rm_usuario' : null,
-                            ],
-                        ];
-                    })->values();
+                // Misma regla que la pizarra y el RM temporal (series detalladas o armadas desde la rutina).
+                $seriesPlanificadas = $entrenamiento->seriesParaApp($r, $rm ? (float) $rm->rm_estimado : null, $rm ? 'ultimo_rm_usuario' : null);
                 $transferencias = DB::table('entrenamiento.rutina_transferencias as t')
                     ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
                     ->where('t.rutina_id', $r->id)->orderBy('t.orden')
@@ -134,12 +115,9 @@ class MiRutinaController extends Controller
                     'tipo_carga' => $r->tipo_carga,
                     'rm_estimado' => $rm ? (float) $rm->rm_estimado : null,
                     'rm_fecha' => $rm?->fecha_registro,
-                    'peso_sugerido' => $rm && $porcentaje !== null
-                        ? round(((float) $rm->rm_estimado * $porcentaje) / 100, 2)
-                        : null,
-                    'peso_sugerido_lb' => $rm && $porcentaje !== null
-                        ? round((((float) $rm->rm_estimado * $porcentaje) / 100) * 2.2046226218, 2)
-                        : null,
+                    // Misma carga que la primera serie (redondeada a discos si es con barra).
+                    'peso_sugerido' => $rm && $porcentaje !== null ? ($seriesPlanificadas[0]['target_load'] ?? null) : null,
+                    'peso_sugerido_lb' => $rm && $porcentaje !== null ? ($seriesPlanificadas[0]['prescripcion_carga']['carga_libras'] ?? null) : null,
                     'series_planificadas' => $seriesPlanificadas,
                     'transferencias' => $transferencias,
                     'descanso_segundos' => $r->descanso_segundos,
@@ -150,16 +128,13 @@ class MiRutinaController extends Controller
                 ];
             })->values();
 
-        $totalSemanas = (int) DB::table('entrenamiento.rutinas')
-            ->where('plan_id', $plan->id)->max('semana');
-
         return ApiResponse::exito('Rutina del deportista consultada.', [
             'estado' => 'DISPONIBLE',
-            'membresia' => [
+            'membresia' => $membresia ? [
                 'id' => $membresia->id,
                 'nombre' => $membresia->membresia_nombre,
                 'fecha_fin' => $membresia->fecha_fin,
-            ],
+            ] : null,
             'plan' => [
                 'id' => $plan->id,
                 'nombre' => $plan->nombre,
@@ -167,7 +142,7 @@ class MiRutinaController extends Controller
             ],
             'semana' => $semana,
             'dia' => $dia,
-            'total_semanas' => max(1, $totalSemanas),
+            'total_semanas' => $totalSemanas,
             'ejercicios' => $ejercicios,
         ]);
     }

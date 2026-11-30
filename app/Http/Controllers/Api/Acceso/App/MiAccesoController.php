@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Acceso\App;
 
 use App\Http\Controllers\Controller;
 use App\Services\Acceso\AccesoServicio;

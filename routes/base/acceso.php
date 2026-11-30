@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Controllers\Api\Acceso\AccesoControlador;
+use App\Http\Controllers\Api\Acceso\Web\AccesoControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->prefix('acceso')->group(function (): void {

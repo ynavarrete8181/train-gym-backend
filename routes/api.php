@@ -2,7 +2,7 @@
 
 use App\Http\Controllers\Api\App\DashboardDeportistaController;
 use App\Http\Controllers\Api\Entrenamiento\App\EjercicioDetalleController;
-use App\Http\Controllers\Api\App\MiAccesoController;
+use App\Http\Controllers\Api\Acceso\App\MiAccesoController;
 use App\Http\Controllers\Api\Entrenamiento\App\MiActividadController;
 use App\Http\Controllers\Api\App\MiPortalController;
 use App\Http\Controllers\Api\Entrenamiento\App\MiRutinaController;

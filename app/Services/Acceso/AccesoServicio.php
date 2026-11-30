@@ -20,6 +20,12 @@ class AccesoServicio
 
     private const DIAS_SEMANA = ['DOMINGO', 'LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO'];
 
+    /**
+     * Nombre del cliente sin exigir usuario de app: la mayoría de clientes
+     * solo existe como persona (igual que en Reservas y Entrenamiento).
+     */
+    private const NOMBRE_CLIENTE = 'COALESCE(personas_cliente.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista)';
+
     public function listarDispositivos(array $filtros) { return $this->listarSimple('acceso.dispositivos', $filtros, ['nombre', 'tipo', 'proveedor']); }
     public function guardarDispositivo(array $datos, ?int $id = null): object { return $this->guardar('acceso.dispositivos', $datos, $id); }
 
@@ -27,11 +33,12 @@ class AccesoServicio
     {
         $query = DB::table('acceso.credenciales')
             ->join('clientes.deportistas', 'acceso.credenciales.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
-            ->select('acceso.credenciales.*', 'seguridad.users.name as cliente_nombre', 'seguridad.users.email as cliente_email', 'clientes.deportistas.codigo_deportista');
+            ->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
+            ->leftJoin('personas.personas as personas_cliente', 'personas_cliente.id', '=', 'clientes.deportistas.persona_id')
+            ->select('acceso.credenciales.*', DB::raw(self::NOMBRE_CLIENTE . ' as cliente_nombre'), DB::raw('COALESCE(personas_cliente.email, seguridad.users.email) as cliente_email'), 'clientes.deportistas.codigo_deportista');
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['acceso.credenciales.codigo', 'acceso.credenciales.tipo', 'seguridad.users.name', 'clientes.deportistas.codigo_deportista']);
-        $this->filtrarTexto($query, 'seguridad.users.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['acceso.credenciales.codigo', 'acceso.credenciales.tipo', self::NOMBRE_CLIENTE, 'clientes.deportistas.codigo_deportista']);
+        $this->filtrarTexto($query, self::NOMBRE_CLIENTE, $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'acceso.credenciales.tipo', $filtros['tipo'] ?? null);
         $this->filtrarTexto($query, 'acceso.credenciales.estado', $filtros['estado'] ?? null);
 
@@ -109,10 +116,11 @@ class AccesoServicio
             ->leftJoin('acceso.dispositivos', 'acceso.eventos.dispositivo_id', '=', 'acceso.dispositivos.id')
             ->leftJoin('clientes.deportistas', 'acceso.eventos.cliente_id', '=', 'clientes.deportistas.id')
             ->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
-            ->select('acceso.eventos.*', 'acceso.dispositivos.nombre as dispositivo_nombre', 'seguridad.users.name as cliente_nombre', 'clientes.deportistas.codigo_deportista');
+            ->leftJoin('personas.personas as personas_cliente', 'personas_cliente.id', '=', 'clientes.deportistas.persona_id')
+            ->select('acceso.eventos.*', 'acceso.dispositivos.nombre as dispositivo_nombre', DB::raw(self::NOMBRE_CLIENTE . ' as cliente_nombre'), 'clientes.deportistas.codigo_deportista');
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['acceso.eventos.codigo_credencial', 'acceso.eventos.tipo_evento', 'acceso.eventos.resultado', 'seguridad.users.name']);
-        $this->filtrarTexto($query, 'seguridad.users.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['acceso.eventos.codigo_credencial', 'acceso.eventos.tipo_evento', 'acceso.eventos.resultado', self::NOMBRE_CLIENTE]);
+        $this->filtrarTexto($query, self::NOMBRE_CLIENTE, $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'acceso.eventos.tipo_evento', $filtros['tipo'] ?? null);
         $this->filtrarTexto($query, 'acceso.eventos.resultado', $filtros['resultado'] ?? null);
 
@@ -185,12 +193,13 @@ class AccesoServicio
     {
         $query = DB::table('acceso.asistencias')
             ->join('clientes.deportistas', 'acceso.asistencias.cliente_id', '=', 'clientes.deportistas.id')
-            ->join('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
+            ->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
+            ->leftJoin('personas.personas as personas_cliente', 'personas_cliente.id', '=', 'clientes.deportistas.persona_id')
             ->leftJoin('institucional.sedes', 'acceso.asistencias.sede_id', '=', 'institucional.sedes.id_sede')
-            ->select('acceso.asistencias.*', 'seguridad.users.name as cliente_nombre', 'clientes.deportistas.codigo_deportista', 'institucional.sedes.nombre as sede_nombre');
+            ->select('acceso.asistencias.*', DB::raw(self::NOMBRE_CLIENTE . ' as cliente_nombre'), 'clientes.deportistas.codigo_deportista', 'institucional.sedes.nombre as sede_nombre');
 
-        $this->buscar($query, $filtros['busqueda'] ?? null, ['seguridad.users.name', 'clientes.deportistas.codigo_deportista', 'acceso.asistencias.tipo', 'acceso.asistencias.estado']);
-        $this->filtrarTexto($query, 'seguridad.users.name', $filtros['cliente'] ?? null);
+        $this->buscar($query, $filtros['busqueda'] ?? null, [self::NOMBRE_CLIENTE, 'clientes.deportistas.codigo_deportista', 'acceso.asistencias.tipo', 'acceso.asistencias.estado']);
+        $this->filtrarTexto($query, self::NOMBRE_CLIENTE, $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'acceso.asistencias.tipo', $filtros['tipo'] ?? null);
         $this->filtrarTexto($query, 'acceso.asistencias.estado', $filtros['estado'] ?? null);
 
@@ -206,10 +215,9 @@ class AccesoServicio
     public function catalogos(): array
     {
         return [
-            'clientes' => DB::table('clientes.deportistas')
-                ->join('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
-                ->orderBy('seguridad.users.name')
-                ->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', 'seguridad.users.name as nombre']),
+            'clientes' => $this->clientes()
+                ->orderBy('nombre')
+                ->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', DB::raw(self::NOMBRE_CLIENTE . ' as nombre')]),
             'dispositivos' => DB::table('acceso.dispositivos')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'tipo']),
             'sedes' => DB::table('institucional.sedes')->where('activo', true)->orderBy('nombre')->get(['id_sede as id', 'nombre']),
         ];
@@ -218,10 +226,18 @@ class AccesoServicio
     public function opcionesFiltro(): array
     {
         return [
-            'cliente' => DB::table('seguridad.users')->distinct()->orderBy('name')->pluck('name')->values(),
+            // Solo clientes (antes listaba todos los usuarios, personal incluido).
+            'cliente' => $this->clientes()->selectRaw(self::NOMBRE_CLIENTE . ' as nombre')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'dispositivo' => DB::table('acceso.dispositivos')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'tipo_credencial' => DB::table('acceso.credenciales')->distinct()->orderBy('tipo')->pluck('tipo')->values(),
         ];
+    }
+
+    private function clientes()
+    {
+        return DB::table('clientes.deportistas')
+            ->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')
+            ->leftJoin('personas.personas as personas_cliente', 'personas_cliente.id', '=', 'clientes.deportistas.persona_id');
     }
 
     private function listarSimple(string $tabla, array $filtros, array $columnas)
@@ -357,7 +373,7 @@ class AccesoServicio
     private function filtrarTexto($query, string $columna, mixed $valor): void
     {
         if (empty($valor)) return;
-        is_array($valor) ? $query->whereIn($columna, array_filter($valor)) : $query->whereRaw("LOWER({$columna}) LIKE ?", ['%' . mb_strtolower($valor) . '%']);
+        is_array($valor) ? $query->whereIn(DB::raw($columna), array_filter($valor)) : $query->whereRaw("LOWER({$columna}) LIKE ?", ['%' . mb_strtolower($valor) . '%']);
     }
 
     private function filtrarBooleano($query, string $columna, mixed $valor): void

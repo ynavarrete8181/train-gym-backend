@@ -14,6 +14,12 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
     Route::get('pizarra-general', [EntrenamientoControlador::class, 'pizarraGeneral'])
         ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
         ->name('entrenamiento.pizarra-general');
+    Route::post('pizarra-general', [EntrenamientoControlador::class, 'guardarPizarraGeneral'])
+        ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
+        ->name('entrenamiento.pizarra-general.store');
+    Route::post('pizarra-general/copiar', [EntrenamientoControlador::class, 'copiarPizarraGeneral'])
+        ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
+        ->name('entrenamiento.pizarra-general.copiar');
 
     // Lecturas necesarias para la ficha integral del cliente. La escritura conserva su permiso específico.
     Route::get('ejercicios', [EntrenamientoControlador::class, 'ejercicios'])

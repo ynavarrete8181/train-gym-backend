@@ -27,6 +27,8 @@ class MiRutinaController extends Controller
             return $this->vacio('SIN_DEPORTISTA', 'La cuenta no tiene un deportista vinculado.');
         }
 
+        // Membresía vigente solo como dato informativo: el plan propio se ve aunque
+        // hoy no tenga pase (la entrada al gimnasio la controla el pase/QR).
         $membresia = DB::table('membresias.membresias as m')
             ->join('membresias.planes as p', 'p.id', '=', 'm.plan_id')
             ->where('m.deportista_id', $deportista->id)
@@ -36,10 +38,6 @@ class MiRutinaController extends Controller
             ->orderByRaw("CASE WHEN p.tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")
             ->orderByDesc('m.fecha_inicio')
             ->first(['m.id', 'm.plan_id', 'm.fecha_inicio', 'm.fecha_fin', 'p.nombre as membresia_nombre']);
-
-        if (! $membresia) {
-            return $this->vacio('SIN_MEMBRESIA_VIGENTE', 'Necesitas una membresía activa y vigente para acceder a tu rutina.');
-        }
 
         // El modelo de entrenamiento actual relaciona el plan con el deportista,
         // no directamente con la membresía. Se aplica la condición comercial
@@ -132,11 +130,11 @@ class MiRutinaController extends Controller
 
         return ApiResponse::exito('Rutina del deportista consultada.', [
             'estado' => 'DISPONIBLE',
-            'membresia' => [
+            'membresia' => $membresia ? [
                 'id' => $membresia->id,
                 'nombre' => $membresia->membresia_nombre,
                 'fecha_fin' => $membresia->fecha_fin,
-            ],
+            ] : null,
             'plan' => [
                 'id' => $plan->id,
                 'nombre' => $plan->nombre,

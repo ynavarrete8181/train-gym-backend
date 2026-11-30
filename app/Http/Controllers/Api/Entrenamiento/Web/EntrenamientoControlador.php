@@ -43,6 +43,39 @@ class EntrenamientoControlador extends Controller
         return ApiResponse::exito('Pizarra general consultada.', $this->entrenamiento->obtenerPizarraGeneral((int) $datos['sede_id'], $datos['fecha']));
     }
 
+    public function guardarPizarraGeneral(Request $request)
+    {
+        $datos = $request->validate([
+            'sede_id' => 'required|integer|exists:pgsql.institucional.sedes,id_sede',
+            'fecha' => 'required|date',
+            'nombre' => 'required|string|max:150',
+            'objetivo' => 'nullable|string|max:250',
+            'ejercicios' => 'required|array|min:1|max:40',
+            'ejercicios.*.ejercicio_id' => 'required|integer|exists:pgsql.entrenamiento.ejercicios,id',
+            'ejercicios.*.bloque' => 'nullable|string|max:80',
+            'ejercicios.*.series' => 'required|integer|min:1|max:20',
+            'ejercicios.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.tiempo_segundos' => 'nullable|integer|min:1|max:3600',
+            'ejercicios.*.descanso_segundos' => 'nullable|integer|min:0|max:600',
+            'ejercicios.*.indicaciones' => 'nullable|string|max:500',
+        ]);
+
+        return ApiResponse::exito('Pizarra del día guardada.', $this->entrenamiento->guardarPizarraGeneral($datos));
+    }
+
+    public function copiarPizarraGeneral(Request $request)
+    {
+        $datos = $request->validate([
+            'sede_origen' => 'required|integer|exists:pgsql.institucional.sedes,id_sede',
+            'fecha_origen' => 'required|date',
+            'sede_destino' => 'required|integer|exists:pgsql.institucional.sedes,id_sede',
+            'fecha_destino' => 'required|date',
+        ]);
+
+        return ApiResponse::exito('Pizarra copiada.', $this->entrenamiento->copiarPizarraGeneral(
+            (int) $datos['sede_origen'], $datos['fecha_origen'], (int) $datos['sede_destino'], $datos['fecha_destino']));
+    }
+
     public function guardarEjercicio(Request $request, ?int $id = null)
     {
         $datos = $request->validate([

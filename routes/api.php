@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\Acceso\App\MiAccesoController;
 use App\Http\Controllers\Api\Entrenamiento\App\MiActividadController;
 use App\Http\Controllers\Api\Portal\App\MiPortalController;
 use App\Http\Controllers\Api\Entrenamiento\App\MiRutinaController;
+use App\Http\Controllers\Api\Entrenamiento\App\MiPizarraController;
 use App\Http\Controllers\Api\Ventas\App\MisFacturasController;
 use App\Http\Controllers\Api\Membresias\App\MisMembresiasController;
 use App\Http\Controllers\Api\Notificaciones\App\MisNotificacionesController;
@@ -62,6 +63,9 @@ Route::middleware('base.auth')->controller(MiActividadController::class)->group(
     Route::get('app/rms', 'rms')->name('app.rms');
     Route::get('app/progreso', 'progreso')->name('app.progreso');
 });
+
+// Pizarra del día de su sede (clientes sin plan propio, sobre todo pases diarios).
+Route::middleware('base.auth')->get('app/pizarra', MiPizarraController::class)->name('app.pizarra');
 
 Route::middleware('base.auth')->get('app/fichas', [MisFichasController::class, 'fichas'])->name('app.fichas');
 

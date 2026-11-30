@@ -59,7 +59,11 @@ class MiRutinaController extends Controller
             return $this->vacio('SIN_PLAN_ENTRENAMIENTO', 'Todavía no tienes un plan de entrenamiento activo configurado.');
         }
 
-        $semana = (int) ($datos['semana'] ?? 1);
+        $totalSemanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $plan->id)->max('semana'));
+        // Sin semana elegida, se abre la semana en curso según el inicio del plan.
+        $semanaEnCurso = intdiv((int) \Illuminate\Support\Carbon::parse($plan->fecha_inicio)->startOfDay()
+            ->diffInDays(now('America/Guayaquil')->startOfDay()), 7) + 1;
+        $semana = (int) ($datos['semana'] ?? min($totalSemanas, max(1, $semanaEnCurso)));
         $dia = $datos['dia'] ?? mb_strtoupper(now()->locale('es')->isoFormat('dddd'));
         $dia = strtr($dia, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
 
@@ -113,12 +117,9 @@ class MiRutinaController extends Controller
                     'tipo_carga' => $r->tipo_carga,
                     'rm_estimado' => $rm ? (float) $rm->rm_estimado : null,
                     'rm_fecha' => $rm?->fecha_registro,
-                    'peso_sugerido' => $rm && $porcentaje !== null
-                        ? round(((float) $rm->rm_estimado * $porcentaje) / 100, 2)
-                        : null,
-                    'peso_sugerido_lb' => $rm && $porcentaje !== null
-                        ? round((((float) $rm->rm_estimado * $porcentaje) / 100) * 2.2046226218, 2)
-                        : null,
+                    // Misma carga que la primera serie (redondeada a discos si es con barra).
+                    'peso_sugerido' => $rm && $porcentaje !== null ? ($seriesPlanificadas[0]['target_load'] ?? null) : null,
+                    'peso_sugerido_lb' => $rm && $porcentaje !== null ? ($seriesPlanificadas[0]['prescripcion_carga']['carga_libras'] ?? null) : null,
                     'series_planificadas' => $seriesPlanificadas,
                     'transferencias' => $transferencias,
                     'descanso_segundos' => $r->descanso_segundos,
@@ -128,9 +129,6 @@ class MiRutinaController extends Controller
                         : $r->url_recurso,
                 ];
             })->values();
-
-        $totalSemanas = (int) DB::table('entrenamiento.rutinas')
-            ->where('plan_id', $plan->id)->max('semana');
 
         return ApiResponse::exito('Rutina del deportista consultada.', [
             'estado' => 'DISPONIBLE',
@@ -146,7 +144,7 @@ class MiRutinaController extends Controller
             ],
             'semana' => $semana,
             'dia' => $dia,
-            'total_semanas' => max(1, $totalSemanas),
+            'total_semanas' => $totalSemanas,
             'ejercicios' => $ejercicios,
         ]);
     }

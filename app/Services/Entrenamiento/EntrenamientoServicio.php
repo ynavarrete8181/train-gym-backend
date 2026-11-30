@@ -480,9 +480,14 @@ class EntrenamientoServicio
     /** Series en el formato de la app (Mi rutina y RM temporal), con la carga en kg/lb y los discos por lado. */
     public function seriesParaApp(object $rutina, ?float $rm, ?string $origen): array
     {
-        return $this->filasSeries($rutina)->map(function (object $serie) use ($rm, $origen): array {
+        $equipamiento = $rutina->equipamiento ?? DB::table('entrenamiento.ejercicios')->where('id', $rutina->ejercicio_id)->value('equipamiento');
+        $conBarra = str_contains(mb_strtolower((string) $equipamiento), 'barra');
+
+        return $this->filasSeries($rutina)->map(function (object $serie) use ($rm, $origen, $conBarra): array {
             $kg = $this->cargaSerie($serie, $rm);
-            $lb = $kg !== null ? round($kg * self::KG_A_LB, 2) : null;
+            // Con barra, la carga se redondea a lo que se puede armar con discos (múltiplos de 2.5 kg).
+            $cargable = $kg !== null && $conBarra ? round($kg / 2.5) * 2.5 : $kg;
+            $lb = $cargable !== null ? round($cargable * self::KG_A_LB, 2) : null;
             $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
 
             return [
@@ -493,14 +498,15 @@ class EntrenamientoServicio
                 'descanso_segundos' => $serie->descanso_segundos,
                 'rpe' => $serie->rpe !== null ? (float) $serie->rpe : null,
                 'carga_kg' => $kg,
-                'carga_lb' => $lb,
-                'target_load' => $kg !== null ? $kg : null,
+                'carga_lb' => $kg !== null ? round($kg * self::KG_A_LB, 2) : null,
+                'target_load' => $cargable,
                 'prescripcion_carga' => [
-                    'carga_redondeada' => $kg,
+                    'carga_exacta' => $kg,
+                    'carga_redondeada' => $cargable,
                     'carga_libras' => $lb,
                     'rm_usado' => $rm,
                     'rm_origen' => $rm !== null ? $origen : null,
-                ] + $this->armadoBarra($kg),
+                ] + ($conBarra ? $this->armadoBarra($cargable) : ['barra_kg' => null, 'discos_por_lado' => []]),
             ];
         })->values()->all();
     }
@@ -508,7 +514,7 @@ class EntrenamientoServicio
     /** Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga. */
     public function armadoBarra(?float $kg, float $barra = 20.0): array
     {
-        $porLado = $kg !== null ? ($kg - $barra) / 2 : 0;
+        $porLado = $kg !== null ? max(0, ($kg - $barra) / 2) : 0;
         $discos = [];
         foreach ([25, 20, 15, 10, 5, 2.5, 1.25] as $peso) {
             $cantidad = (int) floor(($porLado + 0.0001) / $peso);

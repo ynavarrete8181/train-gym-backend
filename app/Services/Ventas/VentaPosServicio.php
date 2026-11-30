@@ -183,9 +183,8 @@ class VentaPosServicio
 
         $productos = collect();
         if (Schema::connection('pgsql')->hasTable('inventario.productos')) {
-            $productosQuery = DB::table('inventario.productos as p')
-                ->leftJoin('inventario.categorias_producto as cp', 'cp.id', '=', 'p.categoria_id')
-                ->where('p.activo', true);
+            $productosQuery = $this->productosVendibles($sedeId)
+                ->leftJoin('inventario.categorias_producto as cp', 'cp.id', '=', 'p.categoria_id');
 
             $columnasProductos = [
                 'p.id',
@@ -206,28 +205,9 @@ class VentaPosServicio
                 ? 'p.maneja_lotes'
                 : DB::raw('false as maneja_lotes');
 
-            if (Schema::connection('pgsql')->hasTable('inventario.producto_precios_sede')) {
-                $productosQuery->leftJoin('inventario.producto_precios_sede as pps', function ($join) use ($sedeId): void {
-                    $join->on('pps.producto_id', '=', 'p.id')
-                        ->where('pps.sede_id', '=', $sedeId)
-                        ->where('pps.activo', '=', true);
-                });
-                $columnasProductos[] = DB::raw('COALESCE(pps.precio, p.precio_venta) as precio');
-            } else {
-                $columnasProductos[] = 'p.precio_venta as precio';
-            }
-
-            if (Schema::connection('pgsql')->hasTable('inventario.producto_stock_sede')) {
-                $productosQuery->leftJoin('inventario.producto_stock_sede as pss', function ($join) use ($sedeId): void {
-                    $join->on('pss.producto_id', '=', 'p.id')
-                        ->where('pss.sede_id', '=', $sedeId);
-                });
-                $columnasProductos[] = DB::raw('COALESCE(pss.stock_actual, 0) as stock_actual');
-                $columnasProductos[] = DB::raw('COALESCE(pss.stock_minimo, 0) as stock_minimo');
-            } else {
-                $columnasProductos[] = 'p.stock_actual';
-                $columnasProductos[] = 'p.stock_minimo';
-            }
+            $columnasProductos[] = 'ps.precio';
+            $columnasProductos[] = DB::raw('COALESCE(ss.stock_actual, 0) as stock_actual');
+            $columnasProductos[] = DB::raw('COALESCE(ss.stock_minimo, 0) as stock_minimo');
 
             $productos = $productosQuery
                 ->select($columnasProductos)
@@ -1059,17 +1039,8 @@ class VentaPosServicio
 
             if ($tipo === 'PRODUCTO') {
                 $productoId = (int) ($item['producto_id'] ?? $item['referencia_id'] ?? 0);
-                $producto = DB::table('inventario.productos as p')
-                    ->join('inventario.producto_precios_sede as ps', function ($join) use ($sedeId): void {
-                        $join->on('ps.producto_id', '=', 'p.id')
-                            ->where('ps.sede_id', '=', $sedeId)
-                            ->where('ps.activo', '=', true);
-                    })
-                    ->leftJoin('inventario.producto_stock_sede as ss', function ($join) use ($sedeId): void {
-                        $join->on('ss.producto_id', '=', 'p.id')->where('ss.sede_id', '=', $sedeId);
-                    })
+                $producto = $this->productosVendibles($sedeId)
                     ->where('p.id', $productoId)
-                    ->where('p.activo', true)
                     ->first(['p.id', 'p.nombre', 'p.controla_stock', 'ps.precio', DB::raw('COALESCE(ss.stock_actual, 0) as stock_actual')]);
 
                 if (! $producto) {
@@ -1412,5 +1383,25 @@ class VentaPosServicio
         }
 
         return 'Venta POS - ' . count($detalles) . ' ítems';
+    }
+
+    /**
+     * Regla única de producto vendible en una sede: producto activo con precio
+     * activo en esa sede (alias p, ps y ss para el stock de la sede). La usan
+     * la lista del POS, el cobro y la Tienda de la app, para que el cliente
+     * vea exactamente lo que recepción puede cobrar.
+     */
+    public function productosVendibles(int $sedeId)
+    {
+        return DB::table('inventario.productos as p')
+            ->join('inventario.producto_precios_sede as ps', function ($join) use ($sedeId): void {
+                $join->on('ps.producto_id', '=', 'p.id')
+                    ->where('ps.sede_id', '=', $sedeId)
+                    ->where('ps.activo', '=', true);
+            })
+            ->leftJoin('inventario.producto_stock_sede as ss', function ($join) use ($sedeId): void {
+                $join->on('ss.producto_id', '=', 'p.id')->where('ss.sede_id', '=', $sedeId);
+            })
+            ->where('p.activo', true);
     }
 }

@@ -1,18 +1,18 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas\Reportes;
+namespace App\Http\Controllers\Api\Ventas\Web\Reportes;
 
 use App\Http\Controllers\Controller;
-use App\Services\Ventas\Reportes\CobrosMetodoPagoServicio;
-use App\Services\Ventas\Reportes\Exportaciones\CobrosMetodoPagoExportacionServicio;
+use App\Services\Ventas\Reportes\CarteraVencidaServicio;
+use App\Services\Ventas\Reportes\Exportaciones\CarteraVencidaExportacionServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 
-class CobrosMetodoPagoControlador extends Controller
+class CarteraVencidaControlador extends Controller
 {
     public function __construct(
-        private readonly CobrosMetodoPagoServicio $servicio,
-        private readonly CobrosMetodoPagoExportacionServicio $exportacion,
+        private readonly CarteraVencidaServicio $servicio,
+        private readonly CarteraVencidaExportacionServicio $exportacion,
     ) {
     }
 
@@ -22,10 +22,10 @@ class CobrosMetodoPagoControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'desde' => 'nullable|date',
-            'hasta' => 'nullable|date|after_or_equal:desde',
+            'busqueda' => 'nullable|string|max:120',
             'sede_id' => 'nullable',
-            'metodo_pago' => 'nullable',
+            'prioridad' => 'nullable',
+            'tramo' => 'nullable|in:1-7,8-30,31+',
             'page' => 'nullable|integer|min:1',
             'per_page' => 'nullable|integer|in:5,10,25,50',
         ]);
@@ -33,7 +33,7 @@ class CobrosMetodoPagoControlador extends Controller
         $resultado = $this->servicio->consultar($filtros, (int) $request->user()->id);
 
         return ApiResponse::exito(
-            'Reporte de cobros por método de pago consultado.',
+            'Reporte de cartera vencida consultado.',
             $resultado['datos'],
             $resultado['meta'],
         );
@@ -45,10 +45,10 @@ class CobrosMetodoPagoControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'desde' => 'nullable|date',
-            'hasta' => 'nullable|date|after_or_equal:desde',
+            'busqueda' => 'nullable|string|max:120',
             'sede_id' => 'nullable',
-            'metodo_pago' => 'nullable',
+            'prioridad' => 'nullable',
+            'tramo' => 'nullable|in:1-7,8-30,31+',
         ]);
 
         return $this->exportacion->excel($filtros, (int) $request->user()->id);

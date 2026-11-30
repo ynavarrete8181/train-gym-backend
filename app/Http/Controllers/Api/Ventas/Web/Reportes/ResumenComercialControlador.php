@@ -1,18 +1,18 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas\Reportes;
+namespace App\Http\Controllers\Api\Ventas\Web\Reportes;
 
 use App\Http\Controllers\Controller;
-use App\Services\Ventas\Reportes\VentasPeriodoServicio;
-use App\Services\Ventas\Reportes\Exportaciones\VentasPeriodoExportacionServicio;
+use App\Services\Ventas\Reportes\ResumenComercialServicio;
+use App\Services\Ventas\Reportes\Exportaciones\ResumenComercialExportacionServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 
-class VentasPeriodoControlador extends Controller
+class ResumenComercialControlador extends Controller
 {
     public function __construct(
-        private readonly VentasPeriodoServicio $servicio,
-        private readonly VentasPeriodoExportacionServicio $exportacion,
+        private readonly ResumenComercialServicio $servicio,
+        private readonly ResumenComercialExportacionServicio $exportacion,
     ) {
     }
 
@@ -22,22 +22,14 @@ class VentasPeriodoControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'busqueda' => 'nullable|string|max:120',
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_venta' => 'nullable',
-            'estado' => 'nullable',
-            'page' => 'nullable|integer|min:1',
-            'per_page' => 'nullable|integer|in:5,10,25,50',
         ]);
 
-        $resultado = $this->servicio->consultar($filtros, (int) $request->user()->id);
-
         return ApiResponse::exito(
-            'Reporte de ventas por período consultado.',
-            $resultado['datos'],
-            $resultado['meta'],
+            'Resumen comercial consultado.',
+            $this->servicio->consultar($filtros, (int) $request->user()->id),
         );
     }
 
@@ -47,12 +39,9 @@ class VentasPeriodoControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'busqueda' => 'nullable|string|max:120',
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_venta' => 'nullable',
-            'estado' => 'nullable',
         ]);
 
         return $this->exportacion->excel($filtros, (int) $request->user()->id);

@@ -1,18 +1,18 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas\Reportes;
+namespace App\Http\Controllers\Api\Ventas\Web\Reportes;
 
 use App\Http\Controllers\Controller;
-use App\Services\Ventas\Reportes\ProductosServiciosVendidosServicio;
-use App\Services\Ventas\Reportes\Exportaciones\ProductosServiciosVendidosExportacionServicio;
+use App\Services\Ventas\Reportes\ConciliacionCajaServicio;
+use App\Services\Ventas\Reportes\Exportaciones\ConciliacionCajaExportacionServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 
-class ProductosServiciosVendidosControlador extends Controller
+class ConciliacionCajaControlador extends Controller
 {
     public function __construct(
-        private readonly ProductosServiciosVendidosServicio $servicio,
-        private readonly ProductosServiciosVendidosExportacionServicio $exportacion,
+        private readonly ConciliacionCajaServicio $servicio,
+        private readonly ConciliacionCajaExportacionServicio $exportacion,
     ) {
     }
 
@@ -26,7 +26,9 @@ class ProductosServiciosVendidosControlador extends Controller
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_item' => 'nullable',
+            'tipo_cierre' => 'nullable',
+            'estado_conciliacion' => 'nullable',
+            'alerta' => 'nullable|in:PENDIENTE,DIFERENCIA,FONDO',
             'page' => 'nullable|integer|min:1',
             'per_page' => 'nullable|integer|in:5,10,25,50',
         ]);
@@ -34,7 +36,7 @@ class ProductosServiciosVendidosControlador extends Controller
         $resultado = $this->servicio->consultar($filtros, (int) $request->user()->id);
 
         return ApiResponse::exito(
-            'Reporte de productos y servicios vendidos consultado.',
+            'Reporte de conciliación de caja consultado.',
             $resultado['datos'],
             $resultado['meta'],
         );
@@ -50,7 +52,9 @@ class ProductosServiciosVendidosControlador extends Controller
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_item' => 'nullable',
+            'tipo_cierre' => 'nullable',
+            'estado_conciliacion' => 'nullable',
+            'alerta' => 'nullable|in:PENDIENTE,DIFERENCIA,FONDO',
         ]);
 
         return $this->exportacion->excel($filtros, (int) $request->user()->id);

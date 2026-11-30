@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas\Reportes;
+namespace App\Http\Controllers\Api\Ventas\Web\Reportes;
 
 use App\Http\Controllers\Controller;
 use App\Services\Ventas\Reportes\VentasResponsableServicio;

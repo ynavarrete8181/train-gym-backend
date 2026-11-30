@@ -1,8 +1,9 @@
 <?php
 
-namespace App\Http\Controllers\Api\App;
+namespace App\Http\Controllers\Api\Ventas\App;
 
 use App\Http\Controllers\Controller;
+use App\Services\Ventas\VentaPosServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,7 +12,7 @@ use Illuminate\Support\Facades\Storage;
 
 class TiendaProductosController extends Controller
 {
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(Request $request, VentaPosServicio $pos): JsonResponse
     {
         $datos = $request->validate([
             'sede_id' => ['nullable', 'integer', 'exists:pgsql.institucional.sedes,id_sede'],
@@ -19,37 +20,17 @@ class TiendaProductosController extends Controller
 
         $sedeId = isset($datos['sede_id']) ? (int) $datos['sede_id'] : null;
 
-        $query = DB::table('inventario.productos as p')
-            ->where('p.activo', true)
-            ->select([
-                'p.id',
-                'p.codigo',
-                'p.nombre',
-                'p.descripcion',
-                'p.marca',
-                'p.imagen_url',
-                'p.imagen_path',
-                'p.controla_stock',
-            ]);
+        $columnas = ['p.id', 'p.codigo', 'p.nombre', 'p.descripcion', 'p.marca', 'p.imagen_url', 'p.imagen_path', 'p.controla_stock'];
 
-        if ($sedeId) {
-            $query
-                ->leftJoin('inventario.producto_precios_sede as ps', function ($join) use ($sedeId): void {
-                    $join->on('ps.producto_id', '=', 'p.id')
-                        ->where('ps.sede_id', '=', $sedeId);
-                })
-                ->leftJoin('inventario.producto_stock_sede as ss', function ($join) use ($sedeId): void {
-                    $join->on('ss.producto_id', '=', 'p.id')
-                        ->where('ss.sede_id', '=', $sedeId);
-                })
-                ->selectRaw('COALESCE(ps.precio, p.precio_venta) as precio_venta')
+        // Misma regla que el POS: solo lo que recepción puede cobrar en la sede.
+        $query = $sedeId
+            ? $pos->productosVendibles($sedeId)->select($columnas)
+                ->addSelect('ps.precio as precio_venta')
                 ->selectRaw('COALESCE(ss.stock_actual, 0) as stock_actual')
-                ->where(function ($builder): void {
-                    $builder->whereNull('ps.id')->orWhere('ps.activo', true);
-                });
-        } else {
-            $query->addSelect('p.precio_venta', 'p.stock_actual');
-        }
+            : DB::table('inventario.productos as p')->where('p.activo', true)
+                ->whereExists(fn ($q) => $q->from('inventario.producto_precios_sede as ps')
+                    ->whereColumn('ps.producto_id', 'p.id')->where('ps.activo', true))
+                ->select($columnas)->addSelect('p.precio_venta', 'p.stock_actual');
 
         $productos = $query
             ->orderByRaw("CASE WHEN COALESCE(NULLIF(p.imagen_url, ''), NULLIF(p.imagen_path, '')) IS NULL THEN 1 ELSE 0 END")

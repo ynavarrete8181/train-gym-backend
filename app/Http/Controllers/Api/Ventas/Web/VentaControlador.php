@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas;
+namespace App\Http\Controllers\Api\Ventas\Web;
 
 use App\Http\Controllers\Controller;
 use App\Services\Ventas\CajaServicio;
@@ -262,22 +262,7 @@ class VentaControlador extends Controller
     /** Recibo de un cobro: reúne todas las cuentas pagadas con el mismo código. */
     public function comprobanteCobroPdf(Request $request, string $codigo)
     {
-        $pagos = \Illuminate\Support\Facades\DB::table('ventas.pagos as p')
-            ->leftJoin('seguridad.users as u', 'u.id', '=', 'p.usuario_id')
-            ->leftJoin('personas.personas as pagador', 'pagador.id', '=', 'p.pagador_persona_id')
-            ->leftJoin('ventas.cajas as c', 'c.id', '=', 'p.caja_id')
-            ->where('p.codigo_cobro', $codigo)
-            ->where('p.estado', 'CONFIRMADO')
-            ->orderBy('p.id')
-            ->get(['p.*', 'u.name as cobrado_por_nombre', 'c.nombre as caja_nombre',
-                \Illuminate\Support\Facades\DB::raw('TRIM(pagador.nombre_completo) as pagador_nombre'),
-                'pagador.identificacion as pagador_identificacion']);
-        if ($pagos->isEmpty()) {
-            throw ValidationException::withMessages(['codigo' => 'El cobro no existe.']);
-        }
-
-        $ventas = $pagos->pluck('venta_id')->unique()->values()
-            ->map(fn ($id) => $this->ventas->detalleVenta((int) $id, $request->user()?->id));
+        [$pagos, $ventas] = $this->ventas->cobroParaComprobante($codigo, $request->user()?->id);
         $pdf = $this->pdfs->generarCobro($pagos, $ventas);
 
         return response($pdf, 200, [
@@ -331,14 +316,9 @@ class VentaControlador extends Controller
 
     public function reenviarComprobante(Request $request, int $id)
     {
-        $comprobante = \Illuminate\Support\Facades\DB::table('ventas.comprobantes')->where('id', $id)->first();
-        if (! $comprobante) {
-            throw ValidationException::withMessages(['comprobante' => 'El comprobante no existe.']);
-        }
-
         return ApiResponse::exito(
             'Comprobante reenviado correctamente.',
-            $this->comprobantesCorreo->enviar((int) $comprobante->venta_id, (int) $request->user()->id, true),
+            $this->comprobantesCorreo->enviar($this->ventas->ventaDelComprobante($id), (int) $request->user()->id, true),
         );
     }
 

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas;
+namespace App\Http\Controllers\Api\Ventas\Web;
 
 use App\Http\Controllers\Controller;
 use App\Services\Ventas\CierreAutomaticoCajaServicio;

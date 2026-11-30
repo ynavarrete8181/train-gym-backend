@@ -1201,6 +1201,121 @@ class VentaServicio
             ->get(['id', 'codigo', 'valor_interno', 'nombre', 'color', 'es_inicial', 'es_final']);
     }
 
+    /**
+     * Ventas y comprobantes de un cliente para la app (Mis facturas).
+     * Saldo = total - pagos CONFIRMADOS, la misma regla de la web. Una venta
+     * ANULADA no se debe: su saldo es 0 y se presenta como ANULADA (al anular
+     * una venta pagada se registra la reversa, y el neto cobrado queda en 0).
+     */
+    public function facturasDelCliente(int $deportistaId): array
+    {
+        $clienteNombre = DB::table('clientes.deportistas as d')
+            ->leftJoin('personas.personas as pc', 'pc.id', '=', 'd.persona_id')
+            ->leftJoin('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
+            ->where('d.id', $deportistaId)
+            ->value(DB::raw('COALESCE(pc.nombre_completo, u.name, d.codigo_deportista)'));
+
+        return DB::table('ventas.ventas as v')
+            ->leftJoin('ventas.comprobantes as c', 'c.venta_id', '=', 'v.id')
+            ->leftJoin('membresias.membresias as m', 'm.id', '=', 'v.membresia_id')
+            ->leftJoin('institucional.sedes as s', 's.id_sede', '=', 'm.sede_id')
+            ->leftJoin('seguridad.users as vendedor', 'vendedor.id', '=', 'v.usuario_id')
+            ->where('v.cliente_id', $deportistaId)
+            ->orderByDesc('v.fecha_venta')->orderByDesc('v.id')
+            ->get([
+                'v.id', 'v.numero', 'v.concepto', 'v.subtotal', 'v.descuento', 'v.impuesto',
+                'v.total', 'v.estado', 'v.fecha_venta', 'v.observaciones',
+                'c.numero as comprobante_numero', 'c.tipo_comprobante',
+                'c.estado as comprobante_estado', 'c.emitido_at',
+                's.nombre as sede_nombre', 's.telefono as sede_telefono',
+                'vendedor.name as vendedor_nombre',
+            ])->map(function (object $venta) use ($clienteNombre): array {
+                $pagos = DB::table('ventas.pagos')->where('venta_id', $venta->id)
+                    ->where('estado', 'CONFIRMADO')->orderByDesc('fecha_pago')->get();
+                $pagado = $this->numero($pagos->sum('monto'));
+                $anulada = strtoupper((string) $venta->estado) === 'ANULADA';
+                $saldo = $anulada ? 0.0 : max(0, $this->numero((float) $venta->total - $pagado));
+                $pagada = ! $anulada && $saldo <= 0.009;
+                $ultimoPago = $pagos->first(fn (object $pago): bool => (float) $pago->monto > 0);
+                $detalles = DB::table('ventas.venta_detalles as d')
+                    ->leftJoin('inventario.productos as p', 'p.id', '=', 'd.producto_id')
+                    ->where('d.venta_id', $venta->id)->orderBy('d.id')
+                    ->get([
+                        'd.id', 'd.descripcion', 'd.cantidad', 'd.precio_unitario',
+                        'd.total_linea', 'p.nombre as producto_catalogo', 'p.marca',
+                        'p.unidad_medida', 'p.imagen_url',
+                    ])->map(fn (object $detalle): array => [
+                        'id' => (int) $detalle->id,
+                        'producto_nombre' => $detalle->producto_catalogo ?: $detalle->descripcion,
+                        'producto_marca' => $detalle->marca,
+                        'producto_unidad' => $detalle->unidad_medida ?: 'UND',
+                        'producto_imagen_url' => $detalle->imagen_url,
+                        'cantidad' => (float) $detalle->cantidad,
+                        'precio_unitario' => (float) $detalle->precio_unitario,
+                        'subtotal' => (float) $detalle->total_linea,
+                    ])->values()->all();
+
+                return [
+                    'id' => (int) $venta->id,
+                    'referencia' => $venta->comprobante_numero ?: $venta->numero,
+                    'numero_venta' => $venta->numero,
+                    'tipo_comprobante' => $venta->tipo_comprobante ?: 'RECIBO',
+                    'estado_comprobante' => $venta->comprobante_estado,
+                    'fecha' => $venta->emitido_at ?: $venta->fecha_venta,
+                    'cliente_nombre' => $clienteNombre,
+                    'vendedor_nombre' => $venta->vendedor_nombre,
+                    'sede_nombre' => $venta->sede_nombre ?: 'Revive',
+                    'sede_telefono' => $venta->sede_telefono,
+                    'forma_pago' => $anulada ? 'ANULADA' : ($ultimoPago?->metodo_pago ?: 'PENDIENTE'),
+                    'estado_pago' => $anulada ? 'ANULADA' : ($pagada ? 'PAGADO' : 'PENDIENTE'),
+                    'estado' => $pagada ? 1 : 0,
+                    'subtotal' => (float) $venta->subtotal,
+                    'iva' => (float) $venta->impuesto,
+                    'total' => (float) $venta->total,
+                    'total_pagado' => $pagado,
+                    'saldo_pendiente' => $saldo,
+                    'observacion' => $venta->observaciones ?: $venta->concepto,
+                    'detalles' => $detalles,
+                ];
+            })->values()->all();
+    }
+
+    /**
+     * Pagos de un cobro (mismo código) y el detalle de cada venta incluida,
+     * para el recibo PDF del cobro.
+     */
+    public function cobroParaComprobante(string $codigo, ?int $usuarioId = null): array
+    {
+        $pagos = DB::table('ventas.pagos as p')
+            ->leftJoin('seguridad.users as u', 'u.id', '=', 'p.usuario_id')
+            ->leftJoin('personas.personas as pagador', 'pagador.id', '=', 'p.pagador_persona_id')
+            ->leftJoin('ventas.cajas as c', 'c.id', '=', 'p.caja_id')
+            ->where('p.codigo_cobro', $codigo)
+            ->where('p.estado', 'CONFIRMADO')
+            ->orderBy('p.id')
+            ->get(['p.*', 'u.name as cobrado_por_nombre', 'c.nombre as caja_nombre',
+                DB::raw('TRIM(pagador.nombre_completo) as pagador_nombre'),
+                'pagador.identificacion as pagador_identificacion']);
+        if ($pagos->isEmpty()) {
+            throw ValidationException::withMessages(['codigo' => 'El cobro no existe.']);
+        }
+
+        $ventas = $pagos->pluck('venta_id')->unique()->values()
+            ->map(fn ($id) => $this->detalleVenta((int) $id, $usuarioId));
+
+        return [$pagos, $ventas];
+    }
+
+    public function ventaDelComprobante(int $comprobanteId): int
+    {
+        $ventaId = DB::table('ventas.comprobantes')->where('id', $comprobanteId)->value('venta_id');
+        if (! $ventaId) {
+            throw ValidationException::withMessages(['comprobante' => 'El comprobante no existe.']);
+        }
+
+        return (int) $ventaId;
+    }
+
     public function siguienteCodigoCobro(): string
     {
         $prefijo = 'COBRO-' . now()->format('Ymd') . '-';

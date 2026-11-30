@@ -1,15 +1,15 @@
 <?php
 
-use App\Http\Controllers\Api\Ventas\Reportes\CarteraVencidaControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\ConciliacionCajaControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\MembresiasNuevasRenovacionesControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\MembresiasPorVencerControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\ProductosServiciosVendidosControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\CobrosMetodoPagoControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\CobrosPeriodoControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\ResumenComercialControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\VentasPeriodoControlador;
-use App\Http\Controllers\Api\Ventas\Reportes\VentasResponsableControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\CarteraVencidaControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\ConciliacionCajaControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\MembresiasNuevasRenovacionesControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\MembresiasPorVencerControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\ProductosServiciosVendidosControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\CobrosMetodoPagoControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\CobrosPeriodoControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\ResumenComercialControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\VentasPeriodoControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\VentasResponsableControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('reportes')->group(function (): void {

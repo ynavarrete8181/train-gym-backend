@@ -1,18 +1,18 @@
 <?php
 
-namespace App\Http\Controllers\Api\Ventas\Reportes;
+namespace App\Http\Controllers\Api\Ventas\Web\Reportes;
 
 use App\Http\Controllers\Controller;
-use App\Services\Ventas\Reportes\ConciliacionCajaServicio;
-use App\Services\Ventas\Reportes\Exportaciones\ConciliacionCajaExportacionServicio;
+use App\Services\Ventas\Reportes\CobrosMetodoPagoServicio;
+use App\Services\Ventas\Reportes\Exportaciones\CobrosMetodoPagoExportacionServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 
-class ConciliacionCajaControlador extends Controller
+class CobrosMetodoPagoControlador extends Controller
 {
     public function __construct(
-        private readonly ConciliacionCajaServicio $servicio,
-        private readonly ConciliacionCajaExportacionServicio $exportacion,
+        private readonly CobrosMetodoPagoServicio $servicio,
+        private readonly CobrosMetodoPagoExportacionServicio $exportacion,
     ) {
     }
 
@@ -22,13 +22,10 @@ class ConciliacionCajaControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'busqueda' => 'nullable|string|max:120',
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_cierre' => 'nullable',
-            'estado_conciliacion' => 'nullable',
-            'alerta' => 'nullable|in:PENDIENTE,DIFERENCIA,FONDO',
+            'metodo_pago' => 'nullable',
             'page' => 'nullable|integer|min:1',
             'per_page' => 'nullable|integer|in:5,10,25,50',
         ]);
@@ -36,7 +33,7 @@ class ConciliacionCajaControlador extends Controller
         $resultado = $this->servicio->consultar($filtros, (int) $request->user()->id);
 
         return ApiResponse::exito(
-            'Reporte de conciliación de caja consultado.',
+            'Reporte de cobros por método de pago consultado.',
             $resultado['datos'],
             $resultado['meta'],
         );
@@ -48,13 +45,10 @@ class ConciliacionCajaControlador extends Controller
             'columnas' => 'nullable|array',
             'columnas.*' => 'nullable|array',
             'columnas.*.*' => 'nullable|string|max:255',
-            'busqueda' => 'nullable|string|max:120',
             'desde' => 'nullable|date',
             'hasta' => 'nullable|date|after_or_equal:desde',
             'sede_id' => 'nullable',
-            'tipo_cierre' => 'nullable',
-            'estado_conciliacion' => 'nullable',
-            'alerta' => 'nullable|in:PENDIENTE,DIFERENCIA,FONDO',
+            'metodo_pago' => 'nullable',
         ]);
 
         return $this->exportacion->excel($filtros, (int) $request->user()->id);

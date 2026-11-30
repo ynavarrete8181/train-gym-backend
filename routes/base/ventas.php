@@ -1,8 +1,8 @@
 <?php
 
-use App\Http\Controllers\Api\Ventas\CarteraControlador;
-use App\Http\Controllers\Api\Ventas\TurnoCajaControlador;
-use App\Http\Controllers\Api\Ventas\VentaControlador;
+use App\Http\Controllers\Api\Ventas\Web\CarteraControlador;
+use App\Http\Controllers\Api\Ventas\Web\TurnoCajaControlador;
+use App\Http\Controllers\Api\Ventas\Web\VentaControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->prefix('ventas')->group(function (): void {

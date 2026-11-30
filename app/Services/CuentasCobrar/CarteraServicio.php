@@ -25,7 +25,7 @@ class CarteraServicio
             $query->where(function ($q) use ($texto): void {
                 $q->whereRaw('LOWER(v.numero) LIKE ?', [$texto])
                     ->orWhereRaw("LOWER(COALESCE(NULLIF(TRIM(p.nombre_completo), ''), NULLIF(TRIM(u.name), ''), '')) LIKE ?", [$texto])
-                    ->orWhereRaw("LOWER(COALESCE(NULLIF(TRIM(p.identificacion), ''), NULLIF(TRIM(u.cedula), '')) LIKE ?", [$texto])
+                    ->orWhereRaw("LOWER(COALESCE(NULLIF(TRIM(p.identificacion), ''), NULLIF(TRIM(u.cedula), ''), '')) LIKE ?", [$texto])
                     ->orWhereRaw("LOWER(COALESCE(pl.nombre, '')) LIKE ?", [$texto])
                     ->orWhereRaw("LOWER(COALESCE(resp.name, '')) LIKE ?", [$texto]);
             });

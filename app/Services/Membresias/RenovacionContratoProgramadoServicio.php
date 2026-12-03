@@ -258,7 +258,19 @@ final class RenovacionContratoProgramadoServicio
                 throw ValidationException::withMessages(['periodo' => $yaAnulada ? 'Esta renovación ya fue anulada.' : 'La renovación no pertenece a esta membresía.']);
             }
             $ultimo = (int) DB::table('membresias.membresia_periodos')->where('membresia_id', $id)->max('numero_periodo');
-            if ($periodo->estado !== 'PROGRAMADO' || $periodo->venta_id || (int) $periodo->numero_periodo !== $ultimo) {
+            // Un cobro anticipado aún sin pagar, de un período que no empieza, se anula con la renovación.
+            $ventaAnticipada = null;
+            if ($periodo->venta_id && $periodo->estado === 'PROGRAMADO'
+                && substr((string) $periodo->fecha_inicio, 0, 10) > now('America/Guayaquil')->toDateString()) {
+                $venta = DB::table('ventas.ventas')->where('id', $periodo->venta_id)->lockForUpdate()->first();
+                $conPagos = DB::table('ventas.pagos')->where('venta_id', $periodo->venta_id)->where('estado', 'CONFIRMADO')->exists();
+                if ($venta && $venta->estado === 'PENDIENTE' && ! $conPagos) {
+                    $ventaAnticipada = $venta;
+                } elseif ($venta) {
+                    throw ValidationException::withMessages(['periodo' => 'Esta renovación ya está cobrada: para devolverla, anula primero el cobro en Ventas.']);
+                }
+            }
+            if ($periodo->estado !== 'PROGRAMADO' || ($periodo->venta_id && ! $ventaAnticipada) || (int) $periodo->numero_periodo !== $ultimo) {
                 throw ValidationException::withMessages(['periodo' => $periodo->venta_id
                     ? 'Esta renovación ya tiene venta emitida: anula primero la venta en Ventas.'
                     : 'Solo se puede anular la última renovación, mientras está programada y sin venta.']);
@@ -275,8 +287,23 @@ final class RenovacionContratoProgramadoServicio
             $nota = trim($motivo);
 
             $cuota = DB::table('membresias.membresia_cuotas')->where('periodo_id', $periodo->id)->first();
-            if ($cuota && ($cuota->estado !== 'PROGRAMADA' || $cuota->venta_id)) {
+            if ($cuota && ! $ventaAnticipada && ($cuota->estado !== 'PROGRAMADA' || $cuota->venta_id)) {
                 throw ValidationException::withMessages(['periodo' => 'La cuota de esta renovación ya se emitió: anula primero la venta en Ventas.']);
+            }
+            if ($ventaAnticipada) {
+                $observacion = 'Anulada con la renovación del período ' . $periodo->numero_periodo . ': ' . trim($motivo);
+                DB::table('ventas.ventas')->where('id', $ventaAnticipada->id)->update(app(\App\Services\Configuracion\EstadoCatalogoServicio::class)->aplicar([
+                    'estado' => 'ANULADA',
+                    'observaciones' => trim(($ventaAnticipada->observaciones ? $ventaAnticipada->observaciones . ' ' : '') . $observacion),
+                    'updated_at' => $ahora,
+                ], 'VENTA'));
+                DB::table('ventas.comprobantes')->where('venta_id', $ventaAnticipada->id)->update(['estado' => 'ANULADO', 'updated_at' => $ahora]);
+                app(\App\Services\CuentasCobrar\CarteraServicio::class)->sincronizarVenta((int) $ventaAnticipada->id);
+                $cuentaId = DB::table('cuentas_cobrar.cuentas')->where('venta_id', $ventaAnticipada->id)->value('id');
+                if ($cuentaId) {
+                    DB::table('cuentas_cobrar.compromisos_pago')->where('cuenta_id', $cuentaId)->where('estado', 'PENDIENTE')
+                        ->update(['estado' => 'CANCELADO', 'updated_at' => $ahora]);
+                }
             }
             $copias = DB::table('membresias.descuentos_deportistas')->where('membresia_periodo_id', $periodo->id)->get();
             // Los descuentos copiados a este período se retiran; el original vuelve a cubrir sin fin
@@ -309,6 +336,7 @@ final class RenovacionContratoProgramadoServicio
                 'precio' => (float) $periodo->precio, 'fecha_fin_restaurada' => substr((string) $anterior->fecha_fin, 0, 10),
                 'descuentos_retirados' => $descuentosAnulados, 'cuota' => $cuota,
                 'renovacion_automatica_apagada' => isset($cambios['renovacion_automatica']),
+                'venta_anulada' => $ventaAnticipada?->numero,
             ];
             DB::table('membresias.membresia_movimientos')->insert([
                 'membresia_id' => $id, 'tipo' => 'RENOVACION_ANULADA', 'estado' => 'CONFIRMADO',

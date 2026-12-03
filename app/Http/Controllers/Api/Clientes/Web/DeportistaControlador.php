@@ -280,10 +280,13 @@ class DeportistaControlador extends Controller
             ])->groupBy('membresia_id');
         // Períodos y cuotas reales: la edición nunca recalcula un contrato
         // histórico a partir de las modalidades/precios actuales.
-        $periodos = DB::table('membresias.membresia_periodos')
-            ->whereIn('membresia_id', $membresias->pluck('id')->all())
-            ->orderBy('numero_periodo')
-            ->get(['id', 'membresia_id', 'numero_periodo', 'fecha_inicio', 'fecha_fin', 'precio', 'estado'])
+        // Con la venta de cada período: la web distingue renovaciones pagadas, por cobrar o sin venta.
+        $periodos = DB::table('membresias.membresia_periodos as mp')
+            ->leftJoin('ventas.ventas as v', 'v.id', '=', 'mp.venta_id')
+            ->whereIn('mp.membresia_id', $membresias->pluck('id')->all())
+            ->orderBy('mp.numero_periodo')
+            ->get(['mp.id', 'mp.membresia_id', 'mp.numero_periodo', 'mp.fecha_inicio', 'mp.fecha_fin', 'mp.precio', 'mp.estado',
+                'mp.venta_id', 'v.numero as venta_numero', 'v.estado as venta_estado', 'v.total as venta_total'])
             ->groupBy('membresia_id');
 
         $historial = DB::table('membresias.membresia_condiciones_historial as h')

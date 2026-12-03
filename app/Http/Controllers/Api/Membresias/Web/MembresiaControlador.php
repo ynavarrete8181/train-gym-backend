@@ -356,8 +356,37 @@ class MembresiaControlador extends Controller
     public function registrarRenovacionProgramada(Request $request, int $id)
     {
         $this->validarAlcanceRenovacion($request, $id);
-        return ApiResponse::exito('Período y cuota nuevos registrados en el contrato original.',
-            $this->renovacionProgramada->registrar($id, (int) $request->user()->id));
+        $cobrarAhora = (bool) ($request->validate(['cobrar_ahora' => 'sometimes|boolean'])['cobrar_ahora'] ?? false);
+        $usuarioId = (int) $request->user()->id;
+
+        // Con "cobrar ahora", la renovación y su venta anticipada se guardan juntas.
+        $resultado = DB::transaction(function () use ($id, $usuarioId, $cobrarAhora): array {
+            $renovacion = $this->renovacionProgramada->registrar($id, $usuarioId);
+            if ($cobrarAhora) {
+                $ventaId = app(\App\Services\Membresias\EmisionCuotasServicio::class)
+                    ->emitirAnticipada((int) $renovacion['cuota_id'], $usuarioId);
+                $renovacion['venta_anticipada'] = DB::table('ventas.ventas')->where('id', $ventaId)->first(['id', 'numero', 'total']);
+            }
+            return $renovacion;
+        });
+
+        return ApiResponse::exito($cobrarAhora
+            ? 'Renovación registrada y venta emitida: cóbrala en Ventas.'
+            : 'Período y cuota nuevos registrados en el contrato original.', $resultado);
+    }
+
+    /** Emite por adelantado la venta de una renovación programada para cobrarla hoy. */
+    public function cobrarRenovacionAnticipada(Request $request, int $id, int $periodoId)
+    {
+        $this->validarAlcanceRenovacion($request, $id);
+        $cuotaId = DB::table('membresias.membresia_cuotas')->where('membresia_id', $id)->where('periodo_id', $periodoId)->value('id');
+        if (! $cuotaId) {
+            throw ValidationException::withMessages(['periodo' => 'La renovación no pertenece a esta membresía.']);
+        }
+        $ventaId = app(\App\Services\Membresias\EmisionCuotasServicio::class)->emitirAnticipada((int) $cuotaId, (int) $request->user()->id);
+
+        return ApiResponse::exito('Venta emitida: cóbrala en Ventas.',
+            DB::table('ventas.ventas')->where('id', $ventaId)->first(['id', 'numero', 'total', 'estado']));
     }
 
     public function renovar(Request $request, int $id)

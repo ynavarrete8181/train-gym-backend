@@ -74,6 +74,17 @@ class ActualizarEstadosMembresiaServicio
             });
         }
 
+        // Un período cobrado por adelantado queda PROGRAMADO hasta su inicio;
+        // el día que empieza pasa a ACTIVA si su venta está pagada.
+        DB::table('membresias.membresia_periodos as periodo')
+            ->where('periodo.estado', 'PROGRAMADO')
+            ->where('periodo.fecha_inicio', '<=', $hoy->toDateString())
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('ventas.ventas as venta')
+                ->whereColumn('venta.id', 'periodo.venta_id')->where('venta.estado', 'PAGADA'))
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('membresias.membresias as m')
+                ->whereColumn('m.id', 'periodo.membresia_id')->whereNotIn('m.estado', ['CANCELADA', 'VENCIDA']))
+            ->update(['estado' => 'ACTIVA', 'updated_at' => now()]);
+
         // Garantía adicional: aunque el emisor de cuotas no llegue a correr,
         // un período renovado sin pago no conserva acceso por fecha ampliada.
         $renovacionesSinPago = DB::table('membresias.membresias as m')

@@ -896,9 +896,12 @@ class VentaServicio
                     ]);
             }
 
+            // Un período cobrado por adelantado sigue PROGRAMADO hasta su inicio:
+            // el proceso diario de estados lo activa ese día.
             DB::table('membresias.membresia_periodos')
                 ->where('membresia_id', $venta->membresia_id)
                 ->where('venta_id', $ventaId)
+                ->where('fecha_inicio', '<=', $hoy)
                 ->whereExists(fn ($q) => $q->selectRaw('1')->from('membresias.membresias as mc')
                     ->where('mc.id', $venta->membresia_id)->where('mc.estado', '!=', 'CANCELADA'))
                 ->update([

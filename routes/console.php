@@ -239,6 +239,19 @@ Schedule::command('revive:cerrar-turnos-caja-vencidos')
     ->withoutOverlapping();
 
 
+Artisan::command('revive:resumen-membresias-administradores {--fecha=}', function (\App\Services\Alertas\ResumenMembresiasAdministradoresServicio $servicio): int {
+    $resultado = $servicio->procesar($this->option('fecha'));
+    $this->info('Resumen ' . $resultado['fecha'] . ': ' . json_encode($resultado['secciones']) . ' | avisos: ' . $resultado['avisos_enviados']);
+
+    return 0;
+})->purpose('Avisa a superadministradores y administradores las renovaciones, renovaciones no realizadas, ventas emitidas y membresías por vencer.');
+
+// Después de renovar (00:03), emitir cuotas (00:08) y actualizar estados (00:15).
+Schedule::command('revive:resumen-membresias-administradores')
+    ->dailyAt('00:25')
+    ->timezone('America/Guayaquil')
+    ->withoutOverlapping();
+
 Artisan::command('revive:limpiar-logs', function (LogRetencionServicio $servicio): int {
     $resultado = $servicio->limpiar();
 

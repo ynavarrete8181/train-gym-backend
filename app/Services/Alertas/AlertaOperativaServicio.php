@@ -443,7 +443,9 @@ class AlertaOperativaServicio
             ]));
         }
 
-        if ($debeNotificar) {
+        // Las membresías por vencer se avisan con nombres, solo a administradores,
+        // en el resumen diario (ResumenMembresiasAdministradoresServicio).
+        if ($debeNotificar && $alerta['tipo'] !== 'MEMBRESIAS_POR_VENCER') {
             $this->notificar($alertaId, $alerta);
         }
     }
@@ -465,8 +467,15 @@ class AlertaOperativaServicio
 
     private function destinatarios(int $sedeId): array
     {
-        $roles = ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'SUPERVISOR DE VENTAS'];
+        return $this->usuariosDeSede($sedeId, ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'SUPERVISOR DE VENTAS']);
+    }
 
+    /**
+     * Usuarios activos con alguno de los roles y alcance sobre la sede.
+     * El superadministrador recibe de todas las sedes.
+     */
+    public function usuariosDeSede(int $sedeId, array $roles): array
+    {
         return DB::table('seguridad.users as u')
             ->join('seguridad.cpu_userrole as r', 'r.id_userrole', '=', 'u.usr_tipo')
             ->where('u.usr_estado', 1)

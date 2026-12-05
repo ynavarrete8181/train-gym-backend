@@ -271,6 +271,14 @@ class AccesoServicio
             ->where('m.estado', 'ACTIVA')
             ->whereDate('m.fecha_inicio', '<=', now('America/Guayaquil')->toDateString())
             ->whereDate('m.fecha_fin', '>=', now('America/Guayaquil')->toDateString())
+            // Un hueco entre períodos (renovación con inicio posterior) no da acceso. Los contratos
+            // sin períodos (proceso tradicional) siguen dependiendo solo de su vigencia.
+            ->where(function ($query): void {
+                $hoy = now('America/Guayaquil')->toDateString();
+                $query->whereNotExists(fn ($q) => $q->from('membresias.membresia_periodos as mp0')->whereColumn('mp0.membresia_id', 'm.id'))
+                    ->orWhereExists(fn ($q) => $q->from('membresias.membresia_periodos as mp1')->whereColumn('mp1.membresia_id', 'm.id')
+                        ->where('mp1.estado', '<>', 'CANCELADA')->whereDate('mp1.fecha_inicio', '<=', $hoy)->whereDate('mp1.fecha_fin', '>=', $hoy));
+            })
             ->orderByDesc('m.fecha_fin')
             ->select('m.*')
             ->first();

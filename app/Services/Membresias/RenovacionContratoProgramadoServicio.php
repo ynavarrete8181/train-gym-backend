@@ -35,12 +35,20 @@ final class RenovacionContratoProgramadoServicio
     /** Días después del vencimiento en que un contrato vencido todavía se puede renovar. */
     public const DIAS_RENOVAR_VENCIDA = 60;
 
+    /** Días que puede esperar el período nuevo después del fin del actual. */
+    public const DIAS_MAX_HUECO = 60;
+
     /**
      * Con $vencidaDesde ('SIGUIENTE' o 'HOY') previsualiza la renovación de un contrato
      * VENCIDO hace pocos días: el período nuevo empieza al día siguiente del fin (sin
      * huecos) o hoy (sin cobrar los días que no vino).
+     *
+     * $fechaInicio permite elegir otro inicio, con estas reglas: nunca antes del día siguiente
+     * al fin (esos días ya están cubiertos), como máximo DIAS_MAX_HUECO días después y, en un
+     * contrato vencido, no después de hoy. Si queda un hueco, esos días no se cobran ni dan
+     * acceso, y el día de pago pasa a ser el del nuevo inicio.
      */
-    public function previsualizar(int $id, bool $bloquear = false, ?string $vencidaDesde = null): array
+    public function previsualizar(int $id, bool $bloquear = false, ?string $vencidaDesde = null, ?string $fechaInicio = null): array
     {
         $consulta = DB::table('membresias.membresias')->where('id', $id);
         $m = $bloquear ? $consulta->lockForUpdate()->first() : $consulta->first();
@@ -174,14 +182,33 @@ final class RenovacionContratoProgramadoServicio
             }
         }
 
-        // Contrato vencido renovado desde hoy: los días sin venir no se cobran.
-        $desdeHoy = $vencida && $vencidaDesde === 'HOY';
-        $proximo = self::calcularProximoPeriodo(($desdeHoy ? $hoy->subDay() : $finActual)->toDateString(), $tipo, $duracion);
+        // Inicio natural: el día siguiente al fin. Se puede elegir otro hacia adelante.
+        $natural = $finActual->addDay();
+        $maximo = $natural->addDays(self::DIAS_MAX_HUECO);
+        if ($vencida && $maximo->greaterThan($hoy)) {
+            $maximo = $hoy;
+        }
+        if ($fechaInicio === null && $vencida && $vencidaDesde === 'HOY') {
+            $fechaInicio = $hoy->toDateString();
+        }
+        $elegido = $fechaInicio ? CarbonImmutable::parse($fechaInicio)->startOfDay() : $natural;
+        if ($elegido->lessThan($natural)) {
+            throw ValidationException::withMessages(['fecha_inicio' => 'El nuevo período no puede empezar antes del '
+                .$natural->format('d/m/Y').': hasta el '.$finActual->format('d/m/Y').' ya está cubierto.']);
+        }
+        if ($elegido->greaterThan($maximo)) {
+            throw ValidationException::withMessages(['fecha_inicio' => $vencida
+                ? 'Un contrato vencido se renueva con inicio hasta hoy ('.$hoy->format('d/m/Y').').'
+                : 'El nuevo período puede empezar como máximo el '.$maximo->format('d/m/Y').' ('.self::DIAS_MAX_HUECO
+                    .' días después del fin). Si el cliente tardará más, congela el contrato o asígnale una membresía nueva.']);
+        }
+        $diasSinCubrir = (int) $natural->diffInDays($elegido);
+        $proximo = self::calcularProximoPeriodo($elegido->subDay()->toDateString(), $tipo, $duracion);
         $inicio = CarbonImmutable::parse($proximo['fecha_inicio']);
         $fin = CarbonImmutable::parse($proximo['fecha_fin']);
         $diaPago = (int) ($m->dia_pago ?: ($condiciones['dia_pago'] ?? 0));
-        // Desde hoy el cliente empieza un ciclo nuevo: paga hoy y su día de pago pasa a ser este.
-        if ($desdeHoy) {
+        // Con hueco el cliente empieza un ciclo nuevo: paga al iniciar y su día de pago pasa a ser ese.
+        if ($diasSinCubrir > 0) {
             $diaPago = (int) $inicio->day;
         }
         $vencimiento = ContratoCuotasServicio::primeraFechaPagoPorDia($inicio->toDateString(), $diaPago);
@@ -218,15 +245,21 @@ final class RenovacionContratoProgramadoServicio
             'duracion' => $duracion,
             'estado_cuota' => 'PROGRAMADA',
             'vencida' => $vencida,
-            'dias_sin_cubrir' => $desdeHoy ? (int) $finActual->diffInDays($hoy) - 1 : 0,
+            'dias_sin_cubrir' => $diasSinCubrir,
+            'fecha_inicio_minima' => $natural->toDateString(),
+            'fecha_inicio_maxima' => $maximo->toDateString(),
             'mensaje' => 'La renovación queda programada a continuación del último período. No reemplaza el período vigente ni emite ventas anticipadas.',
         ];
     }
 
-    public function registrar(int $id, ?int $usuarioId, string $accion = 'RENOVACION_MANUAL', string $motivo = 'Renovación manual del mismo contrato, sin venta anticipada.'): array
+    public function registrar(int $id, ?int $usuarioId, string $accion = 'RENOVACION_MANUAL', string $motivo = 'Renovación manual del mismo contrato, sin venta anticipada.', ?string $fechaInicio = null): array
     {
-        return DB::transaction(function () use ($id, $usuarioId, $accion, $motivo): array {
-            $p = $this->previsualizar($id, true);
+        return DB::transaction(function () use ($id, $usuarioId, $accion, $motivo, $fechaInicio): array {
+            $p = $this->previsualizar($id, true, null, $fechaInicio);
+            if ($p['dias_sin_cubrir'] > 0) {
+                $motivo .= ' Inicia el '.CarbonImmutable::parse($p['fecha_inicio'])->format('d/m/Y').': '
+                    .$p['dias_sin_cubrir'].' días sin cubrir que no se cobran; día de pago '.$p['dia_pago'].'.';
+            }
             $ahora = now();
             $periodoId = DB::table('membresias.membresia_periodos')->insertGetId([
                 'membresia_id' => $id,
@@ -256,6 +289,7 @@ final class RenovacionContratoProgramadoServicio
                 'cantidad_periodos_contratados' => $p['numero_periodo_nuevo'] - DB::table('membresias.membresia_periodos')
                     ->where('membresia_id', $id)->where('estado', 'CANCELADA')->count(),
                 'fecha_fin' => $p['fecha_fin'],
+                'dia_pago' => $p['dia_pago'],
                 'updated_at' => $ahora,
             ]);
             app(DescuentoDeportistaServicio::class)->continuarEnPeriodo($periodoId, $usuarioId);
@@ -281,10 +315,10 @@ final class RenovacionContratoProgramadoServicio
      * cobrarla. El contrato queda en Pendiente de pago hasta que se cobre, como cualquier
      * período emitido. Todo queda en el historial con el motivo y el usuario.
      */
-    public function renovarVencida(int $id, string $desde, bool $renovacionAutomatica, string $motivo, int $usuarioId): array
+    public function renovarVencida(int $id, string $desde, bool $renovacionAutomatica, string $motivo, int $usuarioId, ?string $fechaInicio = null): array
     {
-        return DB::transaction(function () use ($id, $desde, $renovacionAutomatica, $motivo, $usuarioId): array {
-            $p = $this->previsualizar($id, true, $desde);
+        return DB::transaction(function () use ($id, $desde, $renovacionAutomatica, $motivo, $usuarioId, $fechaInicio): array {
+            $p = $this->previsualizar($id, true, $desde, $fechaInicio);
             $m = DB::table('membresias.membresias')->where('id', $id)->first();
             $ahora = now();
 
@@ -323,7 +357,7 @@ final class RenovacionContratoProgramadoServicio
             $dia = fn ($f) => CarbonImmutable::parse($f)->format('d/m/Y');
             $texto = 'Renovación de contrato vencido el '.$dia($p['vigencia_actual']).': nuevo período del '
                 .$dia($p['fecha_inicio']).' al '.$dia($p['fecha_fin'])
-                .($p['dias_sin_cubrir'] > 0 ? ' (desde hoy; '.$p['dias_sin_cubrir'].' días sin cubrir no se cobran)' : '')
+                .($p['dias_sin_cubrir'] > 0 ? ' ('.$p['dias_sin_cubrir'].' días sin cubrir que no se cobran; día de pago '.$p['dia_pago'].')' : '')
                 .($renovacionAutomatica && ! $m->renovacion_automatica ? '. Renovación automática encendida' : '')
                 .'. Motivo: '.trim($motivo);
             app(HistorialComercialMembresiaServicio::class)->registrarContrato($id, 'RENOVACION_VENCIDA', $p + [

@@ -118,6 +118,7 @@ class VentaPosServicio
                 'm.precio_aplicado as precio',
                 'p.nombre',
                 'p.tipo_producto',
+                'p.requiere_entrenador',
             ])
             // Un mismo pase asignado más de una vez se presenta como una sola opción.
             ->groupBy(fn ($m) => $m->tipo_producto === 'PASE_DIARIO'
@@ -151,6 +152,14 @@ class VentaPosServicio
         $membresias = $membresias->map(function ($m) use ($tarifasSede, $sedeId, $cuentasMembresia, $hoy) {
             $cuenta = $cuentasMembresia->get($m->id);
             $esPase = $m->tipo_producto === 'PASE_DIARIO';
+            // Días del pase ya registrados (venta no anulada) en la ventana en que se pueden cargar pases.
+            $m->dias_registrados = $esPase ? DB::table('membresias.membresia_periodos as mp')
+                ->join('membresias.membresias as mm', 'mm.id', '=', 'mp.membresia_id')
+                ->join('ventas.ventas as vv', 'vv.id', '=', 'mp.venta_id')
+                ->where('mm.deportista_id', $m->cliente_id)->where('mm.plan_id', $m->plan_id)
+                ->where('vv.estado', '!=', 'ANULADA')
+                ->whereDate('mp.fecha_inicio', '>=', now('America/Guayaquil')->subDays(self::DIAS_ATRAS_PASE)->toDateString())
+                ->orderBy('mp.fecha_inicio')->pluck('mp.fecha_inicio')->map(fn ($f) => substr((string) $f, 0, 10))->values() : [];
             $m->venta_id = $cuenta?->venta_id;
             $m->venta_estado = $cuenta?->venta_estado;
             // Datos para explicar en la tarjeta qué se facturó, cuándo y qué sigue.
@@ -249,7 +258,10 @@ class VentaPosServicio
         ];
     }
 
-    public function cotizarBeneficio(int $usuarioId, int $clienteId, int $planId, ?int $membresiaId = null): array
+    /** Días hacia atrás que se puede registrar el uso de un pase diario al cobrarlo. */
+    public const DIAS_ATRAS_PASE = 30;
+
+    public function cotizarBeneficio(int $usuarioId, int $clienteId, int $planId, ?int $membresiaId = null, ?string $fechaUso = null): array
     {
         $turno = $this->turnos->turnoAbiertoUsuario($usuarioId);
         if (! $turno) {
@@ -297,6 +309,14 @@ class VentaPosServicio
             $precio = (float) DB::table('membresias.plan_precios_sede')
                 ->where('plan_id', $planId)->where('sede_id', $turno->sede_id)
                 ->where('activo', true)->value('precio');
+            // Un pase de un día anterior se cotiza con el descuento vigente ese día.
+            if ($fechaUso) {
+                $fechaCotizacion = $this->validarFechaUsoPase($fechaUso);
+                $aviso = $this->avisoPasesRegistrados($clienteId, $planId, [$fechaCotizacion]);
+                if ($aviso) {
+                    throw ValidationException::withMessages(['fecha_uso' => $aviso]);
+                }
+            }
         }
         if ($precio <= 0) throw ValidationException::withMessages(['plan_id' => 'Configura una tarifa positiva para esta sede.']);
         $cotizacion = $this->beneficios->resolver($clienteId, $planId, $modalidadId, $fechaCotizacion, $precio, (int) $turno->sede_id);
@@ -631,7 +651,27 @@ class VentaPosServicio
         }
 
         $pases = $detallesEntrada->filter(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'PASE_DIARIO');
-        if ($pases->isNotEmpty()) {
+        $hoyPase = now('America/Guayaquil')->toDateString();
+        // Pases con fecha de uso: varios días y junto a productos en una sola venta de hoy.
+        $pasesConFecha = null;
+        // También en una cuenta abierta de pases: se le agregan más días.
+        if ($pases->isNotEmpty() && ($ventaId || $detallesEntrada->count() !== 1
+            || $pases->contains(fn ($p) => ! empty($p['fecha_uso'])))) {
+            $clientePases = (int) ($datos['cliente_id'] ?? 0)
+                ?: (int) ($ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->value('cliente_id') : 0);
+            $pasesConFecha = $this->prepararPasesConFecha($pases, $clientePases, $turno, $usuarioId);
+            $datos['membresia_id'] = $pasesConFecha['membresia_id'];
+            $detallesEntrada = $detallesEntrada->reject(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'PASE_DIARIO')->values();
+            // Solo se mezclan con días ya cargados del mismo pase, nunca con otra membresía.
+            if ($detallesEntrada->contains(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'MEMBRESIA'
+                && (int) ($item['membresia_id'] ?? 0) !== (int) $pasesConFecha['membresia_id'])) {
+                throw ValidationException::withMessages(['detalles' => 'Cobra los pases diarios en una venta distinta a la de una membresía.']);
+            }
+            if ($ventaId && (int) (DB::table('ventas.ventas')->where('id', $ventaId)->value('membresia_id') ?? 0) !== (int) $pasesConFecha['membresia_id']) {
+                throw ValidationException::withMessages(['detalles' => 'Esta cuenta no es de pases diarios: crea una venta nueva para el pase.']);
+            }
+        }
+        if ($pases->isNotEmpty() && ! $pasesConFecha) {
             if ($ventaId || $detallesEntrada->count() !== 1 || $pases->count() !== 1 || (float) ($pases->first()['cantidad'] ?? 0) !== 1.0) {
                 throw ValidationException::withMessages(['detalles' => 'El Pase Diario se registra como una venta individual de una unidad.']);
             }
@@ -682,7 +722,7 @@ class VentaPosServicio
             }
         }
 
-        if ($membresiaId) {
+        if ($membresiaId && ! $pasesConFecha) {
             $membresia = DB::table('membresias.membresias')
                 ->where('id', $membresiaId)
                 ->first();
@@ -735,12 +775,20 @@ class VentaPosServicio
         }
 
         $detalles = $this->resolverDetalles($detallesEntrada, (int) $turno->sede_id, $ventaId);
+        if ($pasesConFecha) {
+            $detalles = collect($pasesConFecha['lineas'])->concat($detalles)->values();
+        }
         $subtotal = round((float) $detalles->sum('total_linea'), 2);
         $descuento = round((float) ($datos['descuento'] ?? 0), 2);
         $beneficioAplicado = null;
         if ($ventaId) {
-            // Una cuenta ya creada mantiene su descuento original, incluso si el beneficio cambia.
-            $descuento = (float) DB::table('ventas.ventas')->where('id', $ventaId)->value('descuento');
+            // Una cuenta ya creada mantiene su descuento original, incluso si el beneficio cambia;
+            // los días de pase agregados suman el descuento vigente en su día.
+            $descuento = (float) DB::table('ventas.ventas')->where('id', $ventaId)->value('descuento')
+                + ($pasesConFecha ? round((float) $pasesConFecha['descuento'], 2) : 0);
+        } elseif ($pasesConFecha) {
+            // Cada pase lleva el descuento vigente en su día de uso; los productos no tienen descuento.
+            $descuento = round((float) $pasesConFecha['descuento'], 2);
         } elseif ($membresiaId) {
             $m = DB::table('membresias.membresias')->where('id', $membresiaId)->first();
             $beneficioAplicado = $this->beneficios->resolver(
@@ -766,7 +814,7 @@ class VentaPosServicio
             throw ValidationException::withMessages(['total' => 'El total de la venta debe ser mayor que cero.']);
         }
 
-        return DB::transaction(function () use ($datos, $detalles, $subtotal, $descuento, $impuesto, $total, $usuarioId, $turno, $ventaId, $membresiaId, $beneficioAplicado, $pases): object {
+        return DB::transaction(function () use ($datos, $detalles, $subtotal, $descuento, $impuesto, $total, $usuarioId, $turno, $ventaId, $membresiaId, $beneficioAplicado, $pases, $pasesConFecha): object {
             $ventaExistente = $ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->lockForUpdate()->first() : null;
             if ($ventaId && ! $ventaExistente) {
                 throw ValidationException::withMessages(['venta_id' => 'La cuenta pendiente no existe.']);
@@ -804,6 +852,10 @@ class VentaPosServicio
                     'total_linea' => $primero['total_linea'],
                 ],
             ], $ventaId, $usuarioId);
+
+            if ($pasesConFecha) {
+                $this->registrarPeriodosPases($pasesConFecha, (int) $venta->id);
+            }
 
             if (! empty($venta->membresia_id)) {
                 $periodoId = DB::table('membresias.membresia_periodos')
@@ -1182,6 +1234,10 @@ class VentaPosServicio
                 $descripcion = $membresia->plan_nombre
                     . ($membresia->modalidad_nombre ? ' · ' . $membresia->modalidad_nombre : '')
                     . ' · ' . $membresia->codigo_contrato;
+                // En una cuenta de pases con fecha de uso se conserva la descripción con el día.
+                if ($esPase && $ventaId && str_contains((string) ($item['descripcion'] ?? ''), ' · uso ')) {
+                    $descripcion = (string) $item['descripcion'];
+                }
 
                 return [
                     'tipo' => 'MEMBRESIA',
@@ -1215,6 +1271,180 @@ class VentaPosServicio
 
             throw ValidationException::withMessages(['detalles' => 'Existe un tipo de ítem no permitido en la venta.']);
         })->values();
+    }
+
+    /**
+     * Días de uso que el cliente ya tiene registrados (venta no anulada) para este pase, con un
+     * texto que dice cuáles son, en qué venta y qué hacer. Null si ninguno está registrado.
+     */
+    private function avisoPasesRegistrados(int $clienteId, int $planId, array $fechas): ?string
+    {
+        $registrados = DB::table('membresias.membresia_periodos as mp')
+            ->join('membresias.membresias as m', 'm.id', '=', 'mp.membresia_id')
+            ->join('ventas.ventas as v', 'v.id', '=', 'mp.venta_id')
+            ->where('m.deportista_id', $clienteId)->where('m.plan_id', $planId)
+            ->where('v.estado', '!=', 'ANULADA')->whereIn('mp.fecha_inicio', $fechas)
+            ->orderBy('mp.fecha_inicio')
+            ->get(['mp.fecha_inicio', 'v.numero', 'v.estado']);
+        if ($registrados->isEmpty()) {
+            return null;
+        }
+        $dia = fn ($f) => \Illuminate\Support\Carbon::parse($f)->format('d/m/Y');
+        $detalle = $registrados->map(fn ($r) => $dia($r->fecha_inicio).' ('.$r->numero.', '
+            .($r->estado === 'PAGADA' ? 'cobrado' : 'por cobrar').')')->implode(' y ');
+        $varios = $registrados->count() > 1;
+
+        return 'El cliente ya tiene registrado'.($varios ? 's los pases' : ' el pase').' del '.$detalle
+            .'. Cambia el día de uso o quita '.($varios ? 'esas líneas' : 'esa línea').' de la venta.';
+    }
+
+    /** Fecha de uso válida para un pase: hoy o hasta DIAS_ATRAS_PASE días antes; nunca futura. */
+    private function validarFechaUsoPase(string $fecha): string
+    {
+        $hoy = now('America/Guayaquil')->startOfDay();
+        $uso = \Illuminate\Support\Carbon::parse($fecha, 'America/Guayaquil')->startOfDay();
+        if ($uso->greaterThan($hoy)) {
+            throw ValidationException::withMessages(['fecha_uso' => 'Un pase diario no se vende para días futuros.']);
+        }
+        if ($uso->lessThan($hoy->copy()->subDays(self::DIAS_ATRAS_PASE))) {
+            throw ValidationException::withMessages(['fecha_uso' => 'Solo se registran pases de hasta '.self::DIAS_ATRAS_PASE
+                .' días atrás (desde el '.$hoy->copy()->subDays(self::DIAS_ATRAS_PASE)->format('d/m/Y').').']);
+        }
+
+        return $uso->toDateString();
+    }
+
+    /**
+     * Pases diarios con fecha de uso en una venta de hoy (cobro hoy, uso el día indicado).
+     * Todos son del mismo pase del cliente; cada día lleva su tarifa de la sede y el descuento
+     * vigente ese día. No se repite un día ya vendido. Devuelve las líneas de la venta y lo
+     * necesario para registrar un período por día cuando la venta exista.
+     */
+    private function prepararPasesConFecha($pases, int $clienteId, object $turno, int $usuarioId): array
+    {
+        if ($clienteId <= 0) {
+            throw ValidationException::withMessages(['cliente_id' => 'Selecciona el deportista para vender pases diarios.']);
+        }
+        $planIds = $pases->map(fn ($p) => (int) ($p['referencia_id'] ?? 0))->unique()->values();
+        if ($planIds->count() !== 1) {
+            throw ValidationException::withMessages(['detalles' => 'En una venta, los pases diarios deben ser del mismo tipo de pase.']);
+        }
+        $planId = (int) $planIds->first();
+        $plan = DB::table('membresias.planes')->where('id', $planId)->where('activo', true)->where('tipo_producto', 'PASE_DIARIO')->first();
+        if (! $plan) {
+            throw ValidationException::withMessages(['detalles' => 'El pase diario seleccionado no está activo.']);
+        }
+        if ($plan->requiere_entrenador) {
+            throw ValidationException::withMessages(['detalles' => 'El Pase Diario Dirigido requiere asignación de entrenador y horario.']);
+        }
+        $sedeId = (int) $turno->sede_id;
+        $precio = round((float) DB::table('membresias.plan_precios_sede')->where('plan_id', $planId)
+            ->where('sede_id', $sedeId)->where('activo', true)->value('precio'), 2);
+        if ($precio <= 0) {
+            throw ValidationException::withMessages(['detalles' => 'Configura una tarifa positiva del pase para esta sede.']);
+        }
+
+        $hoy = now('America/Guayaquil')->toDateString();
+        $fechas = [];
+        foreach ($pases as $p) {
+            if ((float) ($p['cantidad'] ?? 1) !== 1.0) {
+                throw ValidationException::withMessages(['detalles' => 'Cada pase diario es de un día: agrega una línea por cada fecha de uso.']);
+            }
+            $fecha = $this->validarFechaUsoPase((string) ($p['fecha_uso'] ?? $hoy));
+            if (in_array($fecha, $fechas, true)) {
+                throw ValidationException::withMessages(['detalles' => 'El pase del '.\Illuminate\Support\Carbon::parse($fecha)->format('d/m/Y').' está repetido en la venta.']);
+            }
+            $fechas[] = $fecha;
+        }
+        sort($fechas);
+
+        DB::table('clientes.deportistas')->where('id', $clienteId)->lockForUpdate()->first();
+        // Un día ya vendido (venta no anulada) de cualquier pase de este tipo no se vuelve a cobrar.
+        $aviso = $this->avisoPasesRegistrados($clienteId, $planId, $fechas);
+        if ($aviso) {
+            throw ValidationException::withMessages(['detalles' => $aviso]);
+        }
+
+        $membresia = DB::table('membresias.membresias')->where('deportista_id', $clienteId)->where('plan_id', $planId)
+            ->where('estado', '!=', 'CANCELADA')->orderByDesc('id')->lockForUpdate()->first();
+        $periodoReutilizable = null;
+        if (! $membresia) {
+            $nueva = $this->membresias->crear([
+                'deportista_id' => $clienteId, 'plan_id' => $planId, 'sede_id' => $sedeId,
+                'sedes_habilitadas' => [$sedeId], 'fecha_inicio' => $fechas[0], 'renovacion_automatica' => false,
+            ]);
+            $membresia = DB::table('membresias.membresias')->where('id', $nueva->id)->first();
+            $periodoReutilizable = DB::table('membresias.membresia_periodos')->where('membresia_id', $membresia->id)->value('id');
+        } else {
+            foreach ($fechas as $fecha) {
+                $motivo = $this->motivoVigenciaPase($membresia, $fecha, $hoy);
+                if ($motivo) {
+                    throw ValidationException::withMessages(['detalles' => $motivo]);
+                }
+            }
+            if (! DB::table('membresias.membresia_sedes')->where('membresia_id', $membresia->id)->where('sede_id', $sedeId)->exists()) {
+                DB::table('membresias.membresia_sedes')->insert(['membresia_id' => $membresia->id, 'sede_id' => $sedeId,
+                    'es_principal' => false, 'activo' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            DB::table('membresias.membresia_sedes')->where('membresia_id', $membresia->id)->where('sede_id', $sedeId)
+                ->update(['activo' => true, 'updated_at' => now()]);
+        }
+        $this->fijarSedePase((int) $membresia->id, $sedeId);
+
+        $dias = [];
+        $lineas = [];
+        $descuento = 0.0;
+        foreach ($fechas as $fecha) {
+            $beneficio = $this->beneficios->resolver($clienteId, $planId, null, $fecha, $precio, $sedeId);
+            $importe = round((float) ($beneficio['importe_descuento'] ?? 0), 2);
+            $descuento += $importe;
+            $dias[] = ['fecha' => $fecha, 'precio' => $precio, 'descuento_id' => $beneficio['descuento_id'] ?? null, 'descuento' => $importe];
+            $lineas[] = [
+                'tipo' => 'MEMBRESIA', 'referencia_id' => $planId, 'membresia_id' => (int) $membresia->id, 'producto_id' => null,
+                // Mismo nombre de siempre (plan · contrato) más el día de uso.
+                'descripcion' => $plan->nombre.' · '.$membresia->codigo_contrato
+                    .' · uso '.\Illuminate\Support\Carbon::parse($fecha)->format('d/m/Y'),
+                'cantidad' => 1, 'precio_unitario' => $precio, 'total_linea' => $precio,
+            ];
+        }
+
+        return ['membresia_id' => (int) $membresia->id, 'periodo_reutilizable' => $periodoReutilizable,
+            'dias' => $dias, 'lineas' => $lineas, 'descuento' => $descuento, 'usuario_id' => $usuarioId];
+    }
+
+    /** Un período por día de uso, ligado a la venta; el pase queda pendiente de pago hasta cobrarla. */
+    private function registrarPeriodosPases(array $pases, int $ventaId): void
+    {
+        $membresiaId = (int) $pases['membresia_id'];
+        $numero = (int) DB::table('membresias.membresia_periodos')->where('membresia_id', $membresiaId)->max('numero_periodo');
+        $ahora = now();
+        foreach ($pases['dias'] as $i => $dia) {
+            $periodo = [
+                'fecha_inicio' => $dia['fecha'], 'fecha_fin' => $dia['fecha'], 'precio' => $dia['precio'],
+                'estado' => 'PENDIENTE_PAGO', 'venta_id' => $ventaId,
+                'descuento_id' => $dia['descuento_id'], 'descuento_importe' => $dia['descuento'],
+                'generado_at' => $ahora, 'updated_at' => $ahora,
+            ];
+            if ($i === 0 && $pases['periodo_reutilizable']) {
+                DB::table('membresias.membresia_periodos')->where('id', $pases['periodo_reutilizable'])->update($periodo);
+                continue;
+            }
+            DB::table('membresias.membresia_periodos')->insert($periodo + [
+                'membresia_id' => $membresiaId, 'numero_periodo' => ++$numero, 'created_at' => $ahora,
+            ]);
+        }
+        $estado = $this->estados->aplicar(['estado' => 'PENDIENTE_PAGO'], 'MEMBRESIA');
+        // El pase da acceso solo en sus días de uso: el acceso exige un período que cubra el día.
+        // Sus fechas abarcan todos los días de la venta (también los ya cargados en la cuenta).
+        $rango = DB::table('membresias.membresia_periodos')->where('membresia_id', $membresiaId)->where('venta_id', $ventaId)
+            ->selectRaw('MIN(fecha_inicio) as desde, MAX(fecha_fin) as hasta')->first();
+        DB::table('membresias.membresias')->where('id', $membresiaId)->update([
+            'fecha_inicio' => $rango->desde,
+            'fecha_fin' => $rango->hasta,
+            'estado' => $estado['estado'],
+            'estado_id' => $estado['estado_id'] ?? null,
+            'updated_at' => $ahora,
+        ]);
     }
 
     /**

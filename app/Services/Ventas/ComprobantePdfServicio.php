@@ -101,6 +101,9 @@ class ComprobantePdfServicio
 
             // Explica de dónde sale el valor de cada línea.
             $nota = match (true) {
+                // Con varios días, cada línea ya dice su día de uso.
+                ($detalle->tipo_item ?? null) === 'MEMBRESIA' && $esPase && str_contains($descripcion, ' · uso ') => sprintf('Tarifa del pase en %s',
+                    $venta->sede_nombre ?? 'la sede'),
                 ($detalle->tipo_item ?? null) === 'MEMBRESIA' && $esPase => sprintf('Tarifa del pase en %s · uso del %s',
                     $venta->sede_nombre ?? 'la sede', $fechaCorta($periodo->fecha_inicio ?? $venta->membresia_fecha_inicio ?? null)),
                 ($detalle->tipo_item ?? null) === 'MEMBRESIA' => sprintf('%sPeríodo %s: del %s al %s',
@@ -301,6 +304,19 @@ class ComprobantePdfServicio
                     sprintf('Período %s: del %s al %s', $periodo->numero_periodo ?? '-', $fechaCorta($periodo->fecha_inicio ?? null), $fechaCorta($periodo->fecha_fin ?? null)),
                 ]
                 : ['Venta ' . ($venta->numero ?? '') . ' · ' . ($venta->concepto ?? 'Venta')];
+            // Venta con pases por día o con productos: se detalla cada línea y el descuento.
+            $detalles = collect($venta->detalles ?? []);
+            $esPaseConDias = ($venta->membresia_tipo_producto ?? null) === 'PASE_DIARIO'
+                || $detalles->contains(fn ($d) => str_contains((string) ($d->descripcion ?? ''), ' · uso '));
+            if ($detalles->count() > 1 || $esPaseConDias) {
+                $lineas = ['Venta ' . ($venta->numero ?? '')];
+                foreach ($detalles as $d) {
+                    $lineas[] = sprintf('%s × %s · %s', $this->numero($d->cantidad ?? 1), (string) ($d->descripcion ?? 'Ítem'), $this->dinero($d->total_linea ?? 0));
+                }
+                if ((float) ($venta->descuento ?? 0) > 0) {
+                    $lineas[] = 'Descuento aplicado · -' . $this->dinero($venta->descuento);
+                }
+            }
             foreach ($lineas as $texto) {
                 foreach ($this->wrap($texto, 105) as $linea) {
                     $this->text($ops, 48, $y, $linea, 7.5, false, $gris);

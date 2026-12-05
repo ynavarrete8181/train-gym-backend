@@ -251,7 +251,7 @@ class VentaPosServicio
     }
 
     /** Días hacia atrás que se puede registrar el uso de un pase diario al cobrarlo. */
-    public const DIAS_ATRAS_PASE = 7;
+    public const DIAS_ATRAS_PASE = 30;
 
     public function cotizarBeneficio(int $usuarioId, int $clienteId, int $planId, ?int $membresiaId = null, ?string $fechaUso = null): array
     {

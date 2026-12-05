@@ -32,7 +32,15 @@ final class RenovacionContratoProgramadoServicio
         return ['fecha_inicio' => $inicio->toDateString(), 'fecha_fin' => $fin->toDateString()];
     }
 
-    public function previsualizar(int $id, bool $bloquear = false): array
+    /** Días después del vencimiento en que un contrato vencido todavía se puede renovar. */
+    public const DIAS_RENOVAR_VENCIDA = 60;
+
+    /**
+     * Con $vencidaDesde ('SIGUIENTE' o 'HOY') previsualiza la renovación de un contrato
+     * VENCIDO hace pocos días: el período nuevo empieza al día siguiente del fin (sin
+     * huecos) o hoy (sin cobrar los días que no vino).
+     */
+    public function previsualizar(int $id, bool $bloquear = false, ?string $vencidaDesde = null): array
     {
         $consulta = DB::table('membresias.membresias')->where('id', $id);
         $m = $bloquear ? $consulta->lockForUpdate()->first() : $consulta->first();
@@ -44,9 +52,21 @@ final class RenovacionContratoProgramadoServicio
                 'membresia_id' => 'Esta membresía usa el proceso de renovación tradicional.',
             ]);
         }
-        if ($m->estado !== 'ACTIVA') {
+        $vencida = $vencidaDesde !== null;
+        if ($vencida && $m->estado !== 'VENCIDA') {
+            throw ValidationException::withMessages([
+                'membresia_id' => 'Solo se renueva así un contrato vencido; este está '.mb_strtolower(str_replace('_', ' ', (string) $m->estado)).'.',
+            ]);
+        }
+        if (! $vencida && $m->estado !== 'ACTIVA') {
             throw ValidationException::withMessages([
                 'membresia_id' => 'Para renovar, la membresía debe estar activa. Primero reactiva cualquier congelación vigente.',
+            ]);
+        }
+        if ($vencida && DB::table('membresias.membresias')->where('deportista_id', $m->deportista_id)->where('id', '<>', $id)
+            ->whereIn('estado', ['ACTIVA', 'CONGELADA', 'PENDIENTE_PAGO'])->exists()) {
+            throw ValidationException::withMessages([
+                'membresia_id' => 'El cliente ya tiene otra membresía vigente; no se renueva este contrato vencido.',
             ]);
         }
         if (DB::table('membresias.membresia_suspensiones')->where('membresia_id', $id)
@@ -94,7 +114,13 @@ final class RenovacionContratoProgramadoServicio
         $hoy = CarbonImmutable::today('America/Guayaquil');
         $finActual = CarbonImmutable::parse($ultimo->fecha_fin);
         $esContinuacionProgramada = (bool) ($ultimo->renovacion_manual ?? false);
-        if ((! $esContinuacionProgramada && ($finActual->lessThan($hoy) || $finActual->greaterThan($hoy->addDays(45))))
+        if ($vencida) {
+            if ($finActual->greaterThanOrEqualTo($hoy) || $finActual->lessThan($hoy->subDays(self::DIAS_RENOVAR_VENCIDA))) {
+                throw ValidationException::withMessages([
+                    'membresia_id' => 'Solo se renueva un contrato vencido en los '.self::DIAS_RENOVAR_VENCIDA.' días siguientes a su fin; después se asigna una membresía nueva.',
+                ]);
+            }
+        } elseif ((! $esContinuacionProgramada && ($finActual->lessThan($hoy) || $finActual->greaterThan($hoy->addDays(45))))
             || ($esContinuacionProgramada && $finActual->lessThan($hoy))) {
             throw ValidationException::withMessages([
                 'membresia_id' => 'La primera renovación requiere estar en los últimos 45 días; las continuaciones deben programarse antes de su vencimiento.',
@@ -148,10 +174,16 @@ final class RenovacionContratoProgramadoServicio
             }
         }
 
-        $proximo = self::calcularProximoPeriodo($finActual->toDateString(), $tipo, $duracion);
+        // Contrato vencido renovado desde hoy: los días sin venir no se cobran.
+        $desdeHoy = $vencida && $vencidaDesde === 'HOY';
+        $proximo = self::calcularProximoPeriodo(($desdeHoy ? $hoy->subDay() : $finActual)->toDateString(), $tipo, $duracion);
         $inicio = CarbonImmutable::parse($proximo['fecha_inicio']);
         $fin = CarbonImmutable::parse($proximo['fecha_fin']);
         $diaPago = (int) ($m->dia_pago ?: ($condiciones['dia_pago'] ?? 0));
+        // Desde hoy el cliente empieza un ciclo nuevo: paga hoy y su día de pago pasa a ser este.
+        if ($desdeHoy) {
+            $diaPago = (int) $inicio->day;
+        }
         $vencimiento = ContratoCuotasServicio::primeraFechaPagoPorDia($inicio->toDateString(), $diaPago);
         if ($vencimiento > $fin->toDateString()) {
             throw ValidationException::withMessages([
@@ -185,6 +217,8 @@ final class RenovacionContratoProgramadoServicio
             'tipo_duracion' => $tipo,
             'duracion' => $duracion,
             'estado_cuota' => 'PROGRAMADA',
+            'vencida' => $vencida,
+            'dias_sin_cubrir' => $desdeHoy ? (int) $finActual->diffInDays($hoy) - 1 : 0,
             'mensaje' => 'La renovación queda programada a continuación del último período. No reemplaza el período vigente ni emite ventas anticipadas.',
         ];
     }
@@ -237,6 +271,73 @@ final class RenovacionContratoProgramadoServicio
                 ], $motivo
             );
             return $p + ['periodo_id' => $periodoId, 'cuota_id' => $cuotaId];
+        });
+    }
+
+    /**
+     * Renueva un contrato VENCIDO hace pocos días sobre el mismo contrato: agrega el período
+     * siguiente, vuelve a poner el contrato en curso, opcionalmente enciende la renovación
+     * automática y emite enseguida la venta del período (ya empezó), que queda en Ventas para
+     * cobrarla. El contrato queda en Pendiente de pago hasta que se cobre, como cualquier
+     * período emitido. Todo queda en el historial con el motivo y el usuario.
+     */
+    public function renovarVencida(int $id, string $desde, bool $renovacionAutomatica, string $motivo, int $usuarioId): array
+    {
+        return DB::transaction(function () use ($id, $desde, $renovacionAutomatica, $motivo, $usuarioId): array {
+            $p = $this->previsualizar($id, true, $desde);
+            $m = DB::table('membresias.membresias')->where('id', $id)->first();
+            $ahora = now();
+
+            // El período, la cuota y el historial se registran igual que una renovación manual;
+            // registrar() exige contrato activo, así que primero se reabre.
+            DB::table('membresias.membresias')->where('id', $id)->update([
+                'estado' => 'ACTIVA',
+                'estado_id' => DB::table('configuracion.estados_catalogo')->where('entidad', 'MEMBRESIA')
+                    ->where('valor_interno', 'ACTIVA')->value('id'),
+                'renovacion_automatica' => $renovacionAutomatica || (bool) $m->renovacion_automatica,
+                'dia_pago' => $p['dia_pago'],
+                'updated_at' => $ahora,
+            ]);
+            $periodoId = DB::table('membresias.membresia_periodos')->insertGetId([
+                'membresia_id' => $id, 'numero_periodo' => $p['numero_periodo_nuevo'],
+                'fecha_inicio' => $p['fecha_inicio'], 'fecha_fin' => $p['fecha_fin'], 'precio' => $p['precio'],
+                'estado' => 'PROGRAMADO', 'renovacion_manual' => true, 'venta_id' => null,
+                'generado_at' => $ahora, 'created_at' => $ahora, 'updated_at' => $ahora,
+            ]);
+            $cuotaId = DB::table('membresias.membresia_cuotas')->insertGetId([
+                'membresia_id' => $id, 'periodo_id' => $periodoId, 'numero_cuota' => $p['numero_periodo_nuevo'],
+                'monto' => $p['precio'], 'fecha_programada_emision' => $p['fecha_emision'],
+                'fecha_vencimiento' => $p['fecha_vencimiento'], 'estado' => 'PROGRAMADA',
+                'created_at' => $ahora, 'updated_at' => $ahora,
+            ]);
+            DB::table('membresias.membresias')->where('id', $id)->update([
+                'cantidad_periodos_contratados' => $p['numero_periodo_nuevo'] - DB::table('membresias.membresia_periodos')
+                    ->where('membresia_id', $id)->where('estado', 'CANCELADA')->count(),
+                'fecha_fin' => $p['fecha_fin'],
+                'updated_at' => $ahora,
+            ]);
+            app(DescuentoDeportistaServicio::class)->continuarEnPeriodo($periodoId, $usuarioId);
+            app(ContratoMembresiaServicio::class)->registrarPrecioRenovado($id, (int) $p['numero_periodo_nuevo'],
+                (float) $p['precio_anterior'], (float) $p['precio'], (string) $p['origen_precio']);
+
+            $dia = fn ($f) => CarbonImmutable::parse($f)->format('d/m/Y');
+            $texto = 'Renovación de contrato vencido el '.$dia($p['vigencia_actual']).': nuevo período del '
+                .$dia($p['fecha_inicio']).' al '.$dia($p['fecha_fin'])
+                .($p['dias_sin_cubrir'] > 0 ? ' (desde hoy; '.$p['dias_sin_cubrir'].' días sin cubrir no se cobran)' : '')
+                .($renovacionAutomatica && ! $m->renovacion_automatica ? '. Renovación automática encendida' : '')
+                .'. Motivo: '.trim($motivo);
+            app(HistorialComercialMembresiaServicio::class)->registrarContrato($id, 'RENOVACION_VENCIDA', $p + [
+                'periodo_id' => $periodoId, 'cuota_id' => $cuotaId, 'usuario_id' => $usuarioId,
+                'fecha_fin_anterior' => $p['vigencia_actual'], 'fecha_fin_nueva' => $p['fecha_fin'],
+                'desde' => $desde, 'renovacion_automatica' => $renovacionAutomatica,
+            ], $texto);
+
+            // El período ya empezó: su venta se emite ahora, igual que el proceso diario.
+            $ventaId = app(EmisionCuotasServicio::class)->emitirPorFecha($cuotaId);
+            $venta = $ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->first(['id', 'numero', 'total', 'estado']) : null;
+
+            return $p + ['periodo_id' => $periodoId, 'cuota_id' => $cuotaId, 'venta' => $venta,
+                'estado_membresia' => DB::table('membresias.membresias')->where('id', $id)->value('estado')];
         });
     }
 

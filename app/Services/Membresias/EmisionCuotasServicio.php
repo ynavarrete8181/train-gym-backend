@@ -38,6 +38,14 @@ class EmisionCuotasServicio
         return ['cuotas_procesadas' => $ids->count(), 'cuotas_emitidas' => $emitidas, 'cuotas_omitidas' => $omitidas];
     }
 
+    /** Emite ahora una cuota cuya fecha de emisión ya llegó, como lo haría el proceso diario. */
+    public function emitirPorFecha(int $cuotaId): ?int
+    {
+        $hoy = now('America/Guayaquil')->toDateString();
+
+        return DB::transaction(fn (): ?int => $this->emitirCuota($cuotaId, $hoy));
+    }
+
     /**
      * Cobro anticipado: emite ya la venta de la cuota de un período que todavía
      * no empieza, para cobrarla el día que el cliente paga. La venta vence en la

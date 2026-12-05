@@ -13,6 +13,8 @@ use Illuminate\Validation\ValidationException;
 
 class MembresiaControlador extends Controller
 {
+    use \App\Services\Concerns\RegistraAuditoria;
+
     public function __construct(
         protected MembresiaServicio $membresiaServicio,
         protected \App\Services\Membresias\ContratoCuotasServicio $contratoCuotas,
@@ -351,6 +353,33 @@ class MembresiaControlador extends Controller
         $this->validarAlcanceRenovacion($request, $id);
         return ApiResponse::exito('Vista previa de renovación del contrato.',
             $this->renovacionProgramada->previsualizar($id));
+    }
+
+    /** Vista previa para renovar un contrato vencido hace pocos días (desde el día siguiente al fin o desde hoy). */
+    public function previsualizarRenovacionVencida(Request $request, int $id)
+    {
+        $this->validarAlcanceRenovacion($request, $id);
+        $desde = $request->validate(['desde' => 'sometimes|in:SIGUIENTE,HOY'])['desde'] ?? 'SIGUIENTE';
+
+        return ApiResponse::exito('Vista previa de la renovación del contrato vencido.',
+            $this->renovacionProgramada->previsualizar($id, false, $desde));
+    }
+
+    public function renovarVencida(Request $request, int $id)
+    {
+        $this->validarAlcanceRenovacion($request, $id);
+        $datos = $request->validate([
+            'desde' => 'required|in:SIGUIENTE,HOY',
+            'renovacion_automatica' => 'sometimes|boolean',
+            'motivo' => 'required|string|min:8|max:500',
+        ]);
+        $resultado = $this->renovacionProgramada->renovarVencida($id, $datos['desde'],
+            (bool) ($datos['renovacion_automatica'] ?? false), $datos['motivo'], (int) $request->user()->id);
+        $this->auditar('membresias', 'RENOVAR_VENCIDA', 'membresias.membresias', $id, null, $resultado);
+
+        return ApiResponse::exito($resultado['venta']
+            ? "Contrato renovado. La venta {$resultado['venta']->numero} está en Ventas para cobrarla."
+            : 'Contrato renovado.', $resultado);
     }
 
     public function registrarRenovacionProgramada(Request $request, int $id)

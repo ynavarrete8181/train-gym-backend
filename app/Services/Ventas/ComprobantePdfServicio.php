@@ -101,6 +101,9 @@ class ComprobantePdfServicio
 
             // Explica de dónde sale el valor de cada línea.
             $nota = match (true) {
+                // Con varios días, cada línea ya dice su día de uso.
+                ($detalle->tipo_item ?? null) === 'MEMBRESIA' && $esPase && str_contains($descripcion, ' · uso ') => sprintf('Tarifa del pase en %s',
+                    $venta->sede_nombre ?? 'la sede'),
                 ($detalle->tipo_item ?? null) === 'MEMBRESIA' && $esPase => sprintf('Tarifa del pase en %s · uso del %s',
                     $venta->sede_nombre ?? 'la sede', $fechaCorta($periodo->fecha_inicio ?? $venta->membresia_fecha_inicio ?? null)),
                 ($detalle->tipo_item ?? null) === 'MEMBRESIA' => sprintf('%sPeríodo %s: del %s al %s',

@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Ventas\Web\Reportes\CarteraVencidaControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\ConciliacionCajaControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\MembresiasNuevasRenovacionesControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\MembresiasPorVencerControlador;
+use App\Http\Controllers\Api\Ventas\Web\Reportes\RenovacionesMembresiasControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\ProductosServiciosVendidosControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\CobrosMetodoPagoControlador;
 use App\Http\Controllers\Api\Ventas\Web\Reportes\CobrosPeriodoControlador;
@@ -76,6 +77,14 @@ Route::prefix('reportes')->group(function (): void {
     Route::get('membresias-por-vencer/excel', [MembresiasPorVencerControlador::class, 'excel'])
         ->middleware('base.permiso:REPORTES-MEMBRESIAS-POR-VENCER')
         ->name('ventas.reportes.membresias-por-vencer.excel');
+
+    Route::get('renovaciones-membresias', [RenovacionesMembresiasControlador::class, 'index'])
+        ->middleware('base.permiso:REPORTES-MEMBRESIAS-RENOVACIONES')
+        ->name('ventas.reportes.renovaciones-membresias');
+
+    Route::get('renovaciones-membresias/excel', [RenovacionesMembresiasControlador::class, 'excel'])
+        ->middleware('base.permiso:REPORTES-MEMBRESIAS-RENOVACIONES')
+        ->name('ventas.reportes.renovaciones-membresias.excel');
 
     Route::get('conciliacion-caja', [ConciliacionCajaControlador::class, 'index'])
         ->middleware('base.permiso:REPORTES-CONCILIACION-CAJA')

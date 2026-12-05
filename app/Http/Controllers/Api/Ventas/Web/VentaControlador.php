@@ -88,12 +88,14 @@ class VentaControlador extends Controller
             'cliente_id' => 'required|integer|exists:pgsql.clientes.deportistas,id',
             'plan_id' => 'required|integer|exists:pgsql.membresias.planes,id',
             'membresia_id' => 'nullable|integer|exists:pgsql.membresias.membresias,id',
+            'fecha_uso' => 'nullable|date',
         ]);
         return ApiResponse::exito('Beneficio y tarifa cotizados.', $this->pos->cotizarBeneficio(
             (int) $request->user()->id,
             (int) $datos['cliente_id'],
             (int) $datos['plan_id'],
             isset($datos['membresia_id']) ? (int) $datos['membresia_id'] : null,
+            $datos['fecha_uso'] ?? null,
         ));
     }
 
@@ -114,6 +116,7 @@ class VentaControlador extends Controller
             'detalles.*.cantidad' => 'required|numeric|min:0.01',
             'detalles.*.precio_unitario' => 'required|numeric|min:0',
             'detalles.*.total_linea' => 'required|numeric|min:0.01',
+            'detalles.*.fecha_uso' => 'nullable|date',
         ]);
 
         return ApiResponse::exito(
@@ -141,6 +144,7 @@ class VentaControlador extends Controller
             'detalles.*.cantidad' => 'required|numeric|min:0.01',
             'detalles.*.precio_unitario' => 'required|numeric|min:0',
             'detalles.*.total_linea' => 'required|numeric|min:0.01',
+            'detalles.*.fecha_uso' => 'nullable|date',
         ]);
 
         return ApiResponse::exito(
@@ -177,6 +181,7 @@ class VentaControlador extends Controller
             'detalles.*.cantidad' => 'required|numeric|min:0.01',
             'detalles.*.precio_unitario' => 'nullable|numeric|min:0',
             'detalles.*.total_linea' => 'nullable|numeric|min:0',
+            'detalles.*.fecha_uso' => 'nullable|date',
         ]);
 
         $venta = $this->pos->cobrar($datos, (int) $request->user()->id);
@@ -221,6 +226,7 @@ class VentaControlador extends Controller
             'detalles.*.cantidad' => 'required|numeric|min:0.01',
             'detalles.*.precio_unitario' => 'nullable|numeric|min:0',
             'detalles.*.total_linea' => 'nullable|numeric|min:0',
+            'detalles.*.fecha_uso' => 'nullable|date',
         ]);
 
         $venta = $this->pos->cobrar($datos, (int) $request->user()->id, $id);

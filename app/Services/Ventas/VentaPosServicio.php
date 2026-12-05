@@ -152,6 +152,14 @@ class VentaPosServicio
         $membresias = $membresias->map(function ($m) use ($tarifasSede, $sedeId, $cuentasMembresia, $hoy) {
             $cuenta = $cuentasMembresia->get($m->id);
             $esPase = $m->tipo_producto === 'PASE_DIARIO';
+            // Días del pase ya registrados (venta no anulada) en la ventana en que se pueden cargar pases.
+            $m->dias_registrados = $esPase ? DB::table('membresias.membresia_periodos as mp')
+                ->join('membresias.membresias as mm', 'mm.id', '=', 'mp.membresia_id')
+                ->join('ventas.ventas as vv', 'vv.id', '=', 'mp.venta_id')
+                ->where('mm.deportista_id', $m->cliente_id)->where('mm.plan_id', $m->plan_id)
+                ->where('vv.estado', '!=', 'ANULADA')
+                ->whereDate('mp.fecha_inicio', '>=', now('America/Guayaquil')->subDays(self::DIAS_ATRAS_PASE)->toDateString())
+                ->orderBy('mp.fecha_inicio')->pluck('mp.fecha_inicio')->map(fn ($f) => substr((string) $f, 0, 10))->values() : [];
             $m->venta_id = $cuenta?->venta_id;
             $m->venta_estado = $cuenta?->venta_estado;
             // Datos para explicar en la tarjeta qué se facturó, cuándo y qué sigue.
@@ -646,13 +654,21 @@ class VentaPosServicio
         $hoyPase = now('America/Guayaquil')->toDateString();
         // Pases con fecha de uso: varios días y junto a productos en una sola venta de hoy.
         $pasesConFecha = null;
-        if ($pases->isNotEmpty() && ! $ventaId && ($detallesEntrada->count() !== 1
+        // También en una cuenta abierta de pases: se le agregan más días.
+        if ($pases->isNotEmpty() && ($ventaId || $detallesEntrada->count() !== 1
             || $pases->contains(fn ($p) => ! empty($p['fecha_uso'])))) {
-            $pasesConFecha = $this->prepararPasesConFecha($pases, (int) ($datos['cliente_id'] ?? 0), $turno, $usuarioId);
+            $clientePases = (int) ($datos['cliente_id'] ?? 0)
+                ?: (int) ($ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->value('cliente_id') : 0);
+            $pasesConFecha = $this->prepararPasesConFecha($pases, $clientePases, $turno, $usuarioId);
             $datos['membresia_id'] = $pasesConFecha['membresia_id'];
             $detallesEntrada = $detallesEntrada->reject(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'PASE_DIARIO')->values();
-            if ($detallesEntrada->contains(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'MEMBRESIA')) {
+            // Solo se mezclan con días ya cargados del mismo pase, nunca con otra membresía.
+            if ($detallesEntrada->contains(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'MEMBRESIA'
+                && (int) ($item['membresia_id'] ?? 0) !== (int) $pasesConFecha['membresia_id'])) {
                 throw ValidationException::withMessages(['detalles' => 'Cobra los pases diarios en una venta distinta a la de una membresía.']);
+            }
+            if ($ventaId && (int) (DB::table('ventas.ventas')->where('id', $ventaId)->value('membresia_id') ?? 0) !== (int) $pasesConFecha['membresia_id']) {
+                throw ValidationException::withMessages(['detalles' => 'Esta cuenta no es de pases diarios: crea una venta nueva para el pase.']);
             }
         }
         if ($pases->isNotEmpty() && ! $pasesConFecha) {
@@ -766,8 +782,10 @@ class VentaPosServicio
         $descuento = round((float) ($datos['descuento'] ?? 0), 2);
         $beneficioAplicado = null;
         if ($ventaId) {
-            // Una cuenta ya creada mantiene su descuento original, incluso si el beneficio cambia.
-            $descuento = (float) DB::table('ventas.ventas')->where('id', $ventaId)->value('descuento');
+            // Una cuenta ya creada mantiene su descuento original, incluso si el beneficio cambia;
+            // los días de pase agregados suman el descuento vigente en su día.
+            $descuento = (float) DB::table('ventas.ventas')->where('id', $ventaId)->value('descuento')
+                + ($pasesConFecha ? round((float) $pasesConFecha['descuento'], 2) : 0);
         } elseif ($pasesConFecha) {
             // Cada pase lleva el descuento vigente en su día de uso; los productos no tienen descuento.
             $descuento = round((float) $pasesConFecha['descuento'], 2);
@@ -1383,8 +1401,9 @@ class VentaPosServicio
             $dias[] = ['fecha' => $fecha, 'precio' => $precio, 'descuento_id' => $beneficio['descuento_id'] ?? null, 'descuento' => $importe];
             $lineas[] = [
                 'tipo' => 'MEMBRESIA', 'referencia_id' => $planId, 'membresia_id' => (int) $membresia->id, 'producto_id' => null,
-                'descripcion' => $plan->nombre.' · uso '.\Illuminate\Support\Carbon::parse($fecha)->format('d/m/Y')
-                    .($importe > 0 ? ' (desc. $'.number_format($importe, 2).')' : ''),
+                // Mismo nombre de siempre (plan · contrato) más el día de uso.
+                'descripcion' => $plan->nombre.' · '.$membresia->codigo_contrato
+                    .' · uso '.\Illuminate\Support\Carbon::parse($fecha)->format('d/m/Y'),
                 'cantidad' => 1, 'precio_unitario' => $precio, 'total_linea' => $precio,
             ];
         }
@@ -1416,9 +1435,12 @@ class VentaPosServicio
         }
         $estado = $this->estados->aplicar(['estado' => 'PENDIENTE_PAGO'], 'MEMBRESIA');
         // El pase da acceso solo en sus días de uso: el acceso exige un período que cubra el día.
+        // Sus fechas abarcan todos los días de la venta (también los ya cargados en la cuenta).
+        $rango = DB::table('membresias.membresia_periodos')->where('membresia_id', $membresiaId)->where('venta_id', $ventaId)
+            ->selectRaw('MIN(fecha_inicio) as desde, MAX(fecha_fin) as hasta')->first();
         DB::table('membresias.membresias')->where('id', $membresiaId)->update([
-            'fecha_inicio' => $pases['dias'][0]['fecha'],
-            'fecha_fin' => end($pases['dias'])['fecha'],
+            'fecha_inicio' => $rango->desde,
+            'fecha_fin' => $rango->hasta,
             'estado' => $estado['estado'],
             'estado_id' => $estado['estado_id'] ?? null,
             'updated_at' => $ahora,

@@ -865,7 +865,7 @@ final class CicloVidaMembresiaServicio
             ->where('estado', 'VIGENTE')
             ->where('tipo', PoliticaCicloVidaMembresia::TIEMPO)
             ->where('fecha_fin_prevista', '<', $hoy)
-            ->orderBy('id')->get(['id', 'membresia_id']);
+            ->orderBy('id')->get(['id', 'membresia_id', 'fecha_fin_prevista']);
         $reactivadas = 0;
         foreach ($vencidas as $s) {
             // Si el scheduler se ejecuta tarde, aplicar la fecha autorizada de

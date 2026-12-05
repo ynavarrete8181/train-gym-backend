@@ -1318,7 +1318,7 @@ class VentaPosServicio
             ->join('ventas.ventas as v', 'v.id', '=', 'mp.venta_id')
             ->where('m.deportista_id', $clienteId)->where('m.plan_id', $planId)
             ->where('v.estado', '!=', 'ANULADA')->whereIn('mp.fecha_inicio', $fechas)
-            ->pluck('mp.fecha_inicio')->map(fn ($f) => substr((string) $f, 0, 10))->unique()->values();
+            ->pluck('mp.fecha_inicio')->map(fn ($f) => substr((string) $f, 0, 10))->unique()->sort()->values();
         if ($vendidos->isNotEmpty()) {
             throw ValidationException::withMessages(['detalles' => 'Ya hay un pase vendido para el '
                 .$vendidos->map(fn ($f) => \Illuminate\Support\Carbon::parse($f)->format('d/m/Y'))->implode(', ').'.']);

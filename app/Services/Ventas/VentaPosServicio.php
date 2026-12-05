@@ -304,6 +304,10 @@ class VentaPosServicio
             // Un pase de un día anterior se cotiza con el descuento vigente ese día.
             if ($fechaUso) {
                 $fechaCotizacion = $this->validarFechaUsoPase($fechaUso);
+                $aviso = $this->avisoPasesRegistrados($clienteId, $planId, [$fechaCotizacion]);
+                if ($aviso) {
+                    throw ValidationException::withMessages(['fecha_uso' => $aviso]);
+                }
             }
         }
         if ($precio <= 0) throw ValidationException::withMessages(['plan_id' => 'Configura una tarifa positiva para esta sede.']);
@@ -1251,6 +1255,31 @@ class VentaPosServicio
         })->values();
     }
 
+    /**
+     * Días de uso que el cliente ya tiene registrados (venta no anulada) para este pase, con un
+     * texto que dice cuáles son, en qué venta y qué hacer. Null si ninguno está registrado.
+     */
+    private function avisoPasesRegistrados(int $clienteId, int $planId, array $fechas): ?string
+    {
+        $registrados = DB::table('membresias.membresia_periodos as mp')
+            ->join('membresias.membresias as m', 'm.id', '=', 'mp.membresia_id')
+            ->join('ventas.ventas as v', 'v.id', '=', 'mp.venta_id')
+            ->where('m.deportista_id', $clienteId)->where('m.plan_id', $planId)
+            ->where('v.estado', '!=', 'ANULADA')->whereIn('mp.fecha_inicio', $fechas)
+            ->orderBy('mp.fecha_inicio')
+            ->get(['mp.fecha_inicio', 'v.numero', 'v.estado']);
+        if ($registrados->isEmpty()) {
+            return null;
+        }
+        $dia = fn ($f) => \Illuminate\Support\Carbon::parse($f)->format('d/m/Y');
+        $detalle = $registrados->map(fn ($r) => $dia($r->fecha_inicio).' ('.$r->numero.', '
+            .($r->estado === 'PAGADA' ? 'cobrado' : 'por cobrar').')')->implode(' y ');
+        $varios = $registrados->count() > 1;
+
+        return 'El cliente ya tiene registrado'.($varios ? 's los pases' : ' el pase').' del '.$detalle
+            .'. Cambia el día de uso o quita '.($varios ? 'esas líneas' : 'esa línea').' de la venta.';
+    }
+
     /** Fecha de uso válida para un pase: hoy o hasta DIAS_ATRAS_PASE días antes; nunca futura. */
     private function validarFechaUsoPase(string $fecha): string
     {
@@ -1313,15 +1342,9 @@ class VentaPosServicio
 
         DB::table('clientes.deportistas')->where('id', $clienteId)->lockForUpdate()->first();
         // Un día ya vendido (venta no anulada) de cualquier pase de este tipo no se vuelve a cobrar.
-        $vendidos = DB::table('membresias.membresia_periodos as mp')
-            ->join('membresias.membresias as m', 'm.id', '=', 'mp.membresia_id')
-            ->join('ventas.ventas as v', 'v.id', '=', 'mp.venta_id')
-            ->where('m.deportista_id', $clienteId)->where('m.plan_id', $planId)
-            ->where('v.estado', '!=', 'ANULADA')->whereIn('mp.fecha_inicio', $fechas)
-            ->pluck('mp.fecha_inicio')->map(fn ($f) => substr((string) $f, 0, 10))->unique()->sort()->values();
-        if ($vendidos->isNotEmpty()) {
-            throw ValidationException::withMessages(['detalles' => 'Ya hay un pase vendido para el '
-                .$vendidos->map(fn ($f) => \Illuminate\Support\Carbon::parse($f)->format('d/m/Y'))->implode(', ').'.']);
+        $aviso = $this->avisoPasesRegistrados($clienteId, $planId, $fechas);
+        if ($aviso) {
+            throw ValidationException::withMessages(['detalles' => $aviso]);
         }
 
         $membresia = DB::table('membresias.membresias')->where('deportista_id', $clienteId)->where('plan_id', $planId)

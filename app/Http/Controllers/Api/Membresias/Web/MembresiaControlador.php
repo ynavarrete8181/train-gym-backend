@@ -351,18 +351,20 @@ class MembresiaControlador extends Controller
     public function previsualizarRenovacionProgramada(Request $request, int $id)
     {
         $this->validarAlcanceRenovacion($request, $id);
+        $fechaInicio = $request->validate(['fecha_inicio' => 'nullable|date'])['fecha_inicio'] ?? null;
+
         return ApiResponse::exito('Vista previa de renovación del contrato.',
-            $this->renovacionProgramada->previsualizar($id));
+            $this->renovacionProgramada->previsualizar($id, false, null, $fechaInicio));
     }
 
     /** Vista previa para renovar un contrato vencido hace pocos días (desde el día siguiente al fin o desde hoy). */
     public function previsualizarRenovacionVencida(Request $request, int $id)
     {
         $this->validarAlcanceRenovacion($request, $id);
-        $desde = $request->validate(['desde' => 'sometimes|in:SIGUIENTE,HOY'])['desde'] ?? 'SIGUIENTE';
+        $datos = $request->validate(['desde' => 'sometimes|in:SIGUIENTE,HOY', 'fecha_inicio' => 'nullable|date']);
 
         return ApiResponse::exito('Vista previa de la renovación del contrato vencido.',
-            $this->renovacionProgramada->previsualizar($id, false, $desde));
+            $this->renovacionProgramada->previsualizar($id, false, $datos['desde'] ?? 'SIGUIENTE', $datos['fecha_inicio'] ?? null));
     }
 
     public function renovarVencida(Request $request, int $id)
@@ -370,11 +372,12 @@ class MembresiaControlador extends Controller
         $this->validarAlcanceRenovacion($request, $id);
         $datos = $request->validate([
             'desde' => 'required|in:SIGUIENTE,HOY',
+            'fecha_inicio' => 'nullable|date',
             'renovacion_automatica' => 'sometimes|boolean',
             'motivo' => 'required|string|min:8|max:500',
         ]);
         $resultado = $this->renovacionProgramada->renovarVencida($id, $datos['desde'],
-            (bool) ($datos['renovacion_automatica'] ?? false), $datos['motivo'], (int) $request->user()->id);
+            (bool) ($datos['renovacion_automatica'] ?? false), $datos['motivo'], (int) $request->user()->id, $datos['fecha_inicio'] ?? null);
         $this->auditar('membresias', 'RENOVAR_VENCIDA', 'membresias.membresias', $id, null, $resultado);
 
         return ApiResponse::exito($resultado['venta']
@@ -385,12 +388,15 @@ class MembresiaControlador extends Controller
     public function registrarRenovacionProgramada(Request $request, int $id)
     {
         $this->validarAlcanceRenovacion($request, $id);
-        $cobrarAhora = (bool) ($request->validate(['cobrar_ahora' => 'sometimes|boolean'])['cobrar_ahora'] ?? false);
+        $datos = $request->validate(['cobrar_ahora' => 'sometimes|boolean', 'fecha_inicio' => 'nullable|date']);
+        $cobrarAhora = (bool) ($datos['cobrar_ahora'] ?? false);
+        $fechaInicio = $datos['fecha_inicio'] ?? null;
         $usuarioId = (int) $request->user()->id;
 
         // Con "cobrar ahora", la renovación y su venta anticipada se guardan juntas.
-        $resultado = DB::transaction(function () use ($id, $usuarioId, $cobrarAhora): array {
-            $renovacion = $this->renovacionProgramada->registrar($id, $usuarioId);
+        $resultado = DB::transaction(function () use ($id, $usuarioId, $cobrarAhora, $fechaInicio): array {
+            $renovacion = $this->renovacionProgramada->registrar($id, $usuarioId, 'RENOVACION_MANUAL',
+                'Renovación manual del mismo contrato, sin venta anticipada.', $fechaInicio);
             if ($cobrarAhora) {
                 $ventaId = app(\App\Services\Membresias\EmisionCuotasServicio::class)
                     ->emitirAnticipada((int) $renovacion['cuota_id'], $usuarioId);

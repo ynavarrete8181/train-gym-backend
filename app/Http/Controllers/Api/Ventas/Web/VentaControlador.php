@@ -248,6 +248,7 @@ class VentaControlador extends Controller
     {
         $datos = $request->validate([
             'responsable_persona_id' => 'required|integer|exists:pgsql.personas.personas,id',
+            'conjunto' => 'nullable|boolean',
             'venta_ids' => 'required|array|min:1',
             'venta_ids.*' => 'required|integer|distinct|exists:pgsql.ventas.ventas,id',
             'observaciones' => 'nullable|string|max:1000',
@@ -260,7 +261,7 @@ class VentaControlador extends Controller
         ]);
 
         return ApiResponse::exito(
-            'Cobro del tutor registrado correctamente.',
+            $request->boolean('conjunto') ? 'Cobro conjunto registrado correctamente.' : 'Cobro del tutor registrado correctamente.',
             $this->pos->cobrarGrupo($datos, (int) $request->user()->id),
         );
     }

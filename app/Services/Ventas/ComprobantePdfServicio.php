@@ -203,9 +203,9 @@ class ComprobantePdfServicio
             $this->labelValue($ops, 445, $y - 38, 'Cambio entregado', $this->dinero($cambio), 100);
         }
         if ($pagoTutor) {
-            $this->labelValue($ops, 50, $y - 68, 'Pagado por (tutor)', $pagoTutor->pagador_nombre
+            $this->labelValue($ops, 50, $y - 68, 'Pagado por', $pagoTutor->pagador_nombre
                 . (! empty($pagoTutor->pagador_identificacion) ? ' · C.I. ' . $pagoTutor->pagador_identificacion : ''), 260);
-            $this->labelValue($ops, 330, $y - 68, 'Comprobante de cobro (todas sus cuentas)', 'N.º ' . ($pagoTutor->codigo_cobro ?? '-'), 215);
+            $this->labelValue($ops, 330, $y - 68, 'Comprobante de cobro (todas las cuentas)', 'N.º ' . ($pagoTutor->codigo_cobro ?? '-'), 215);
         }
         $y -= 82 + $extraTutor;
 
@@ -275,7 +275,7 @@ class ComprobantePdfServicio
 
         $this->sectionTitle($ops, 36, 660, 'DATOS DEL COBRO', $dorado);
         $this->rect($ops, 36, 573, 523, 72, $suave[0], $suave[1], $suave[2]);
-        $this->labelValue($ops, 50, 628, $primero->pagador_nombre ? 'Pagado por (tutor)' : 'Cliente', $pagador, 230);
+        $this->labelValue($ops, 50, 628, $primero->pagador_nombre ? 'Pagado por' : 'Cliente', $pagador, 230);
         $this->labelValue($ops, 310, 628, 'Fecha', date('d/m/Y H:i', strtotime((string) $primero->fecha_pago)), 210);
         $this->labelValue($ops, 50, 598, 'Identificación', $identificacion, 230);
         $this->labelValue($ops, 310, 598, 'Caja', $primero->caja_nombre ?? '-', 210);

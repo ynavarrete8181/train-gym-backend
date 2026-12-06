@@ -493,16 +493,31 @@ class VentaPosServicio
                 throw ValidationException::withMessages(['venta_ids' => 'Alguna de las cuentas ya no existe.']);
             }
 
+            // Cobro conjunto: cuentas de distintos clientes (pareja, familia, amigos) pagadas con
+            // un solo dinero. No crea vínculos entre ellos; quien paga es uno de los titulares.
+            $conjunto = (bool) ($datos['conjunto'] ?? false);
             $responsable = null;
+            if ($conjunto) {
+                if ($ventas->count() < 2) {
+                    throw ValidationException::withMessages(['venta_ids' => 'Elige al menos dos cuentas para un cobro conjunto.']);
+                }
+                if (! $ventas->contains(fn ($v) => (int) $v->cliente_persona_id === $responsableId)) {
+                    throw ValidationException::withMessages(['responsable_persona_id' => 'Quien paga debe ser el titular de una de las cuentas elegidas.']);
+                }
+                $responsable = DB::table('personas.personas as p')->where('p.id', $responsableId)
+                    ->first(['p.id as persona_id', DB::raw('TRIM(p.nombre_completo) as nombre'), 'p.identificacion']);
+            }
             foreach ($ventas as $venta) {
                 if (! in_array($venta->estado, ['PENDIENTE', 'PARCIAL'], true)) {
                     throw ValidationException::withMessages(['venta_ids' => "La cuenta {$venta->numero} ya no está pendiente de pago."]);
                 }
-                $r = $this->responsablePagoDe((int) $venta->cliente_id, (int) $venta->cliente_persona_id);
-                if (! $r || (int) $r->persona_id !== $responsableId) {
-                    throw ValidationException::withMessages(['venta_ids' => "La cuenta {$venta->numero} de {$venta->cliente_nombre} no está a cargo de este tutor."]);
+                if (! $conjunto) {
+                    $r = $this->responsablePagoDe((int) $venta->cliente_id, (int) $venta->cliente_persona_id);
+                    if (! $r || (int) $r->persona_id !== $responsableId) {
+                        throw ValidationException::withMessages(['venta_ids' => "La cuenta {$venta->numero} de {$venta->cliente_nombre} no está a cargo de este tutor."]);
+                    }
+                    $responsable = $r;
                 }
-                $responsable = $r;
                 $venta->saldo = round((float) $venta->total - (float) DB::table('ventas.pagos')
                     ->where('venta_id', $venta->id)->where('estado', 'CONFIRMADO')->sum('monto'), 2);
             }
@@ -520,7 +535,9 @@ class VentaPosServicio
             $operacionCobroId = 'COBRO-OP-' . now()->format('YmdHis') . '-' . random_int(1000, 9999);
             $codigoCobro = $this->ventas->siguienteCodigoCobro();
             $detalleCuentas = $ventas->map(fn ($v) => "{$v->numero} de {$v->cliente_nombre}")->implode(', ');
-            $observacion = mb_substr(trim((string) ($datos['observaciones'] ?? '')) ?: "Cobro agrupado pagado por el tutor {$responsable->nombre}: {$detalleCuentas}.", 0, 1000);
+            $observacion = mb_substr(trim((string) ($datos['observaciones'] ?? '')) ?: ($conjunto
+                ? "Cobro conjunto pagado por {$responsable->nombre}: {$detalleCuentas}."
+                : "Cobro agrupado pagado por el tutor {$responsable->nombre}: {$detalleCuentas}."), 0, 1000);
 
             $pendientes = $ventas->values();
             $indice = 0;

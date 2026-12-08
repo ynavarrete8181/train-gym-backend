@@ -27,7 +27,14 @@ class GmailApiCorreoTransport implements CorreoTransportContract
             'grant_type' => 'refresh_token',
         ]);
         if (! $token->successful() || ! is_string($token->json('access_token'))) {
-            throw new RuntimeException('No fue posible renovar el acceso OAuth de Gmail (HTTP '.$token->status().').');
+            // invalid_grant: Google dio por vencida o revocada la autorización (por ejemplo, la app
+            // OAuth sigue en modo «Prueba» y sus autorizaciones duran 7 días). Se arregla reconectando.
+            $codigo = is_string($token->json('error')) ? $token->json('error') : null;
+            throw new RuntimeException(match ($codigo) {
+                'invalid_grant' => 'La autorización de Gmail venció o fue revocada. Vuelve a conectar Gmail en Integraciones.',
+                'invalid_client', 'unauthorized_client' => 'Google rechazó el cliente OAuth de Gmail: revisa el Client ID y el secreto en Integraciones.',
+                default => 'No fue posible renovar el acceso OAuth de Gmail (HTTP '.$token->status().($codigo ? ', '.$codigo : '').').',
+            });
         }
 
         $to = trim((string) ($mensaje['para'] ?? ''));

@@ -671,8 +671,20 @@ class VentaPosServicio
         $hoyPase = now('America/Guayaquil')->toDateString();
         // Pases con fecha de uso: varios días y junto a productos en una sola venta de hoy.
         $pasesConFecha = null;
+        // Pase diario a consumidor final: venta nueva sin cliente; no crea membresía y se cobra en el acto.
+        $pasesConsumidor = null;
+        if ($pases->isNotEmpty() && empty($datos['cliente_id']) && ! $ventaId) {
+            if (empty($datos['_cobro_inmediato'])) {
+                throw ValidationException::withMessages(['detalles' => 'El pase a consumidor final se cobra en el momento: usa «Cobrar».']);
+            }
+            $pasesConsumidor = $this->prepararPasesConsumidorFinal($pases, $turno);
+            $detallesEntrada = $detallesEntrada->reject(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'PASE_DIARIO')->values();
+            if ($detallesEntrada->contains(fn ($item) => strtoupper((string) ($item['tipo'] ?? '')) === 'MEMBRESIA')) {
+                throw ValidationException::withMessages(['detalles' => 'Cobra los pases diarios en una venta distinta a la de una membresía.']);
+            }
+        }
         // También en una cuenta abierta de pases: se le agregan más días.
-        if ($pases->isNotEmpty() && ($ventaId || $detallesEntrada->count() !== 1
+        if ($pases->isNotEmpty() && ! $pasesConsumidor && ($ventaId || $detallesEntrada->count() !== 1
             || $pases->contains(fn ($p) => ! empty($p['fecha_uso'])))) {
             $clientePases = (int) ($datos['cliente_id'] ?? 0)
                 ?: (int) ($ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->value('cliente_id') : 0);
@@ -688,7 +700,7 @@ class VentaPosServicio
                 throw ValidationException::withMessages(['detalles' => 'Esta cuenta no es de pases diarios: crea una venta nueva para el pase.']);
             }
         }
-        if ($pases->isNotEmpty() && ! $pasesConFecha) {
+        if ($pases->isNotEmpty() && ! $pasesConFecha && ! $pasesConsumidor) {
             if ($ventaId || $detallesEntrada->count() !== 1 || $pases->count() !== 1 || (float) ($pases->first()['cantidad'] ?? 0) !== 1.0) {
                 throw ValidationException::withMessages(['detalles' => 'El Pase Diario se registra como una venta individual de una unidad.']);
             }
@@ -795,6 +807,9 @@ class VentaPosServicio
         if ($pasesConFecha) {
             $detalles = collect($pasesConFecha['lineas'])->concat($detalles)->values();
         }
+        if ($pasesConsumidor) {
+            $detalles = collect($pasesConsumidor)->map(fn ($p) => $p['linea'])->concat($detalles)->values();
+        }
         $subtotal = round((float) $detalles->sum('total_linea'), 2);
         $descuento = round((float) ($datos['descuento'] ?? 0), 2);
         $beneficioAplicado = null;
@@ -806,6 +821,9 @@ class VentaPosServicio
         } elseif ($pasesConFecha) {
             // Cada pase lleva el descuento vigente en su día de uso; los productos no tienen descuento.
             $descuento = round((float) $pasesConFecha['descuento'], 2);
+        } elseif ($pasesConsumidor) {
+            // Consumidor final: sin beneficios de cliente; se cobra la tarifa de la sede.
+            $descuento = 0.0;
         } elseif ($membresiaId) {
             $m = DB::table('membresias.membresias')->where('id', $membresiaId)->first();
             $beneficioAplicado = $this->beneficios->resolver(
@@ -831,7 +849,7 @@ class VentaPosServicio
             throw ValidationException::withMessages(['total' => 'El total de la venta debe ser mayor que cero.']);
         }
 
-        return DB::transaction(function () use ($datos, $detalles, $subtotal, $descuento, $impuesto, $total, $usuarioId, $turno, $ventaId, $membresiaId, $beneficioAplicado, $pases, $pasesConFecha): object {
+        return DB::transaction(function () use ($datos, $detalles, $subtotal, $descuento, $impuesto, $total, $usuarioId, $turno, $ventaId, $membresiaId, $beneficioAplicado, $pases, $pasesConFecha, $pasesConsumidor): object {
             $ventaExistente = $ventaId ? DB::table('ventas.ventas')->where('id', $ventaId)->lockForUpdate()->first() : null;
             if ($ventaId && ! $ventaExistente) {
                 throw ValidationException::withMessages(['venta_id' => 'La cuenta pendiente no existe.']);
@@ -917,6 +935,14 @@ class VentaPosServicio
                 'updated_at' => $ahora,
             ])->all());
 
+            if ($pasesConsumidor) {
+                DB::table('ventas.pases_consumidor_final')->insert(collect($pasesConsumidor)->map(fn ($p) => [
+                    'venta_id' => $venta->id, 'plan_id' => $p['plan_id'], 'sede_id' => $p['sede_id'],
+                    'fecha_uso' => $p['fecha_uso'], 'codigo' => $p['codigo'], 'precio' => $p['linea']['precio_unitario'],
+                    'created_by' => $usuarioId, 'created_at' => $ahora, 'updated_at' => $ahora,
+                ])->all());
+            }
+
             // Reserva el stock desde que la cuenta se guarda; al editarla se ajusta la diferencia.
             $this->ventas->sincronizarInventarioVenta((int) $venta->id, $usuarioId);
 
@@ -940,7 +966,8 @@ class VentaPosServicio
                 ]);
             }
 
-            $venta = $this->cuentaDePaseCancelado($datos, $turno, $ventaId) ?? $this->guardar($datos, $usuarioId, $ventaId);
+            $venta = $this->cuentaDePaseCancelado($datos, $turno, $ventaId)
+                ?? $this->guardar(['_cobro_inmediato' => true] + $datos, $usuarioId, $ventaId);
             $pagadoActual = (float) DB::table('ventas.pagos')
                 ->where('venta_id', $venta->id)
                 ->where('estado', 'CONFIRMADO')
@@ -1034,6 +1061,12 @@ class VentaPosServicio
                 0,
                 round((float) $ventaActualizada->total - (float) $ventaActualizada->pagos->sum('monto'), 2)
             );
+
+            $ventaActualizada->pases_consumidor_final = DB::table('ventas.pases_consumidor_final')
+                ->where('venta_id', $venta->id)->orderBy('fecha_uso')->orderBy('id')->get(['codigo', 'fecha_uso']);
+            if ($ventaActualizada->pases_consumidor_final->isNotEmpty() && $ventaActualizada->saldo_pendiente > 0) {
+                throw ValidationException::withMessages(['pagos' => 'El pase a consumidor final se paga completo en el momento.']);
+            }
 
             if ($ventaActualizada->saldo_pendiente <= 0 && ! empty($ventaActualizada->membresia_id)) {
                 $this->habilitarMembresiaPagada((int) $ventaActualizada->id);
@@ -1329,6 +1362,62 @@ class VentaPosServicio
         }
 
         return $uso->toDateString();
+    }
+
+    /**
+     * Pases diarios a consumidor final: cada línea es un día de uso (hoy o hasta DIAS_ATRAS_PASE
+     * días atrás) del mismo pase libre, con la tarifa de la sede y un código propio para el acceso.
+     * Se admiten varios pases para el mismo día (varias personas).
+     */
+    private function prepararPasesConsumidorFinal($pases, object $turno): array
+    {
+        if ($pases->count() > 20) {
+            throw ValidationException::withMessages(['detalles' => 'Registra hasta 20 pases a consumidor final por venta.']);
+        }
+        $planIds = $pases->map(fn ($p) => (int) ($p['referencia_id'] ?? 0))->unique()->values();
+        if ($planIds->count() !== 1) {
+            throw ValidationException::withMessages(['detalles' => 'En una venta, los pases diarios deben ser del mismo tipo de pase.']);
+        }
+        $plan = DB::table('membresias.planes')->where('id', (int) $planIds->first())->where('activo', true)
+            ->where('tipo_producto', 'PASE_DIARIO')->first();
+        if (! $plan) {
+            throw ValidationException::withMessages(['detalles' => 'El pase diario seleccionado no está activo.']);
+        }
+        if ($plan->requiere_entrenador) {
+            throw ValidationException::withMessages(['detalles' => 'El Pase Diario Dirigido necesita entrenador y horario: véndelo a un cliente registrado.']);
+        }
+        $sedeId = (int) $turno->sede_id;
+        $precio = round((float) (DB::table('membresias.plan_precios_sede')->where('plan_id', $plan->id)
+            ->where('sede_id', $sedeId)->where('activo', true)->value('precio') ?? $plan->precio_base), 2);
+        if ($precio <= 0) {
+            throw ValidationException::withMessages(['detalles' => 'Configura una tarifa positiva del pase para esta sede.']);
+        }
+
+        $hoy = now('America/Guayaquil')->toDateString();
+        $codigos = [];
+        $resultado = [];
+        foreach ($pases as $p) {
+            if ((float) ($p['cantidad'] ?? 1) !== 1.0) {
+                throw ValidationException::withMessages(['detalles' => 'Cada pase diario es de un día: agrega una línea por cada pase.']);
+            }
+            $fecha = $this->validarFechaUsoPase((string) ($p['fecha_uso'] ?? $hoy));
+            do {
+                $codigo = 'PD-'.strtoupper(substr(str_replace(['0', 'O', 'I', '1'], '', bin2hex(random_bytes(8))), 0, 6));
+            } while (strlen($codigo) < 9 || in_array($codigo, $codigos, true)
+                || DB::table('ventas.pases_consumidor_final')->where('codigo', $codigo)->exists());
+            $codigos[] = $codigo;
+            $resultado[] = [
+                'plan_id' => (int) $plan->id, 'sede_id' => $sedeId, 'fecha_uso' => $fecha, 'codigo' => $codigo,
+                'linea' => [
+                    'tipo' => 'MEMBRESIA', 'referencia_id' => (int) $plan->id, 'membresia_id' => null, 'producto_id' => null,
+                    'descripcion' => $plan->nombre.' · consumidor final · uso '
+                        .\Illuminate\Support\Carbon::parse($fecha)->format('d/m/Y').' · '.$codigo,
+                    'cantidad' => 1, 'precio_unitario' => $precio, 'total_linea' => $precio,
+                ],
+            ];
+        }
+
+        return $resultado;
     }
 
     /**

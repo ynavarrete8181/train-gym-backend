@@ -149,6 +149,102 @@ class EntrenamientoControlador extends Controller
         return ApiResponse::exito('Plan guardado correctamente.', (array) $this->entrenamiento->guardarPlan($datos, $id), [], $id ? 200 : 201);
     }
 
+    /** Editor «Armar rutina»: todas las filas del plan o de la rutina modelo. */
+    public function rutinaDelPlan(int $id)
+    {
+        return ApiResponse::exito('Rutina del plan consultada.', $this->entrenamiento->rutinaDelPlan($id));
+    }
+
+    public function guardarDiaRutina(Request $request, int $id)
+    {
+        $datos = $request->validate([
+            'semana' => 'required|integer|min:1|max:52',
+            'dia' => 'required|in:'.implode(',', EntrenamientoServicio::DIAS),
+            'ejercicios' => 'present|array|max:40',
+            'ejercicios.*.id' => 'nullable|integer',
+            'ejercicios.*.ejercicio_id' => 'required|integer|exists:pgsql.entrenamiento.ejercicios,id',
+            'ejercicios.*.bloque' => 'nullable|string|max:120',
+            'ejercicios.*.series' => 'required|integer|min:1|max:20',
+            'ejercicios.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.tipo_carga' => 'required|in:LIBRE,KG,PORCENTAJE_RM,RPE',
+            'ejercicios.*.carga_objetivo' => 'nullable|numeric|min:0|max:1000',
+            'ejercicios.*.descanso_segundos' => 'nullable|integer|min:0|max:3600',
+            'ejercicios.*.notas' => 'nullable|string|max:500',
+        ]);
+        $this->validarCargas($datos['ejercicios']);
+
+        return ApiResponse::exito('Día guardado.', $this->entrenamiento->guardarDiaRutina($id, (int) $datos['semana'], $datos['dia'], $datos['ejercicios']));
+    }
+
+    public function copiarRutina(Request $request, int $id)
+    {
+        $datos = $request->validate([
+            'semana_origen' => 'required|integer|min:1|max:52',
+            'dia_origen' => 'nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
+            'destinos' => 'required|array|min:1|max:52',
+            'destinos.*.semana' => 'required|integer|min:1|max:52',
+            'destinos.*.dia' => 'required_with:dia_origen|nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
+            'incremento' => 'nullable|numeric|min:-20|max:20',
+        ]);
+        $destinos = collect($datos['destinos']);
+        $mismoOrigen = $destinos->contains(fn ($d) => (int) $d['semana'] === (int) $datos['semana_origen'] && (empty($datos['dia_origen']) || ($d['dia'] ?? null) === $datos['dia_origen']));
+        if ($mismoOrigen) {
+            throw ValidationException::withMessages(['destinos' => 'El destino no puede ser el mismo origen.']);
+        }
+
+        return ApiResponse::exito('Rutina copiada.', $this->entrenamiento->copiarRutina($id, (int) $datos['semana_origen'], $datos['dia_origen'] ?? null, $datos['destinos'], (float) ($datos['incremento'] ?? 0)));
+    }
+
+    public function modelos(Request $request)
+    {
+        $respuesta = $this->respuestaPaginada('Rutinas modelo consultadas.', $this->entrenamiento->listarModelos($request->all()));
+        $cuerpo = $respuesta->getData(true);
+        // Tipos de membresía para elegir a quién aplica la rutina modelo.
+        $cuerpo['meta']['catalogos']['membresias'] = DB::table('membresias.planes')->where('activo', true)
+            ->orderByRaw("CASE WHEN tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")->orderBy('nombre')->get(['id', 'nombre', 'tipo_producto']);
+
+        return response()->json($cuerpo, $respuesta->status());
+    }
+
+    public function guardarModelo(Request $request, ?int $id = null)
+    {
+        $datos = $request->validate([
+            'nombre' => 'required|string|max:150',
+            'membresia_plan_id' => 'required|integer|exists:pgsql.membresias.planes,id',
+            'genero' => 'nullable|in:FEMENINO,MASCULINO',
+            'objetivo' => 'nullable|string|max:1000',
+            'observaciones' => 'nullable|string|max:1000',
+            'estado' => 'required|in:BORRADOR,ACTIVO,PAUSADO',
+        ]);
+
+        return ApiResponse::exito('Rutina modelo guardada.', (array) $this->entrenamiento->guardarModelo($datos, $id), [], $id ? 200 : 201);
+    }
+
+    public function asignarModelo(Request $request, int $id)
+    {
+        $datos = $request->validate([
+            'cliente_id' => 'required|integer|exists:pgsql.clientes.deportistas,id',
+            'fecha_inicio' => 'required|date',
+            'entrenador_id' => 'nullable|integer|exists:pgsql.seguridad.users,id',
+        ]);
+
+        return ApiResponse::exito('Rutina copiada al plan del cliente.', (array) $this->entrenamiento->asignarModelo($id, (int) $datos['cliente_id'], $datos['fecha_inicio'], $datos['entrenador_id'] ?? null), [], 201);
+    }
+
+    private function validarCargas(array $ejercicios): void
+    {
+        foreach ($ejercicios as $i => $fila) {
+            $carga = $fila['carga_objetivo'] ?? null;
+            if ($carga === null || $carga === '') {
+                continue;
+            }
+            $tope = match ($fila['tipo_carga']) { 'PORCENTAJE_RM' => 100, 'RPE' => 10, default => 1000 };
+            if ((float) $carga > $tope) {
+                throw ValidationException::withMessages(["ejercicios.$i.carga_objetivo" => "Fila ".($i + 1).": la carga no puede pasar de {$tope}."]);
+            }
+        }
+    }
+
     public function rutinas(Request $request)
     {
         return $this->respuestaPaginada('Rutinas consultadas.', $this->entrenamiento->listarRutinas($request->all()));

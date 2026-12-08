@@ -74,7 +74,15 @@ class CredencialIntegracionService
 
     public function resumen(object $credencial): object
     {
-        $datos = $this->datosConRespaldo($credencial);
+        // Una credencial cifrada con otra clave (por ejemplo, copiada de otro entorno) no debe
+        // tumbar el listado: se muestra como «requiere volver a cargar sus datos».
+        try {
+            $datos = $this->datosConRespaldo($credencial);
+            $credencial->datos_ilegibles = false;
+        } catch (RuntimeException) {
+            $datos = [];
+            $credencial->datos_ilegibles = true;
+        }
         $requeridos = match ($credencial->tipo_autenticacion) {
             'OAUTH2_CLIENT_CREDENTIALS' => ['client_id', 'client_secret'],
             'OAUTH2_AUTHORIZATION_CODE_PKCE' => ['tenant_id', 'client_id'],

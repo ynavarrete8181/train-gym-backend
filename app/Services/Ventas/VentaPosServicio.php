@@ -1383,7 +1383,7 @@ class VentaPosServicio
         if (! $plan) {
             throw ValidationException::withMessages(['detalles' => 'El pase diario seleccionado no está activo.']);
         }
-        if ($plan->requiere_entrenador || ! ($plan->permite_consumidor_final ?? false)) {
+        if (! ($plan->permite_consumidor_final ?? false)) {
             throw ValidationException::withMessages(['detalles' => "«{$plan->nombre}» no está habilitado para consumidor final: véndelo a un cliente registrado."]);
         }
         $sedeId = (int) $turno->sede_id;

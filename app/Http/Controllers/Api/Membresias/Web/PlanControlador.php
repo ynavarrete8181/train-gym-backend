@@ -351,12 +351,11 @@ class PlanControlador extends Controller
 
         $requiereEntrenador = (bool) ($datos['requiere_entrenador'] ?? false);
 
-        // Cobrar a consumidor final solo cabe en un pase diario sin entrenador:
-        // es una entrada de un día, sin contrato ni horario asignado.
-        if (! empty($datos['permite_consumidor_final'])
-            && (($datos['tipo_producto'] ?? null) !== 'PASE_DIARIO' || $requiereEntrenador)) {
+        // Cobrar a consumidor final solo cabe en un pase diario: es una entrada de un día,
+        // sin contrato. Si requiere entrenador, se coordina en recepción (no se asigna en el sistema).
+        if (! empty($datos['permite_consumidor_final']) && ($datos['tipo_producto'] ?? null) !== 'PASE_DIARIO') {
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'permite_consumidor_final' => 'Solo un pase diario sin entrenador se puede cobrar a consumidor final.',
+                'permite_consumidor_final' => 'Solo un pase diario se puede cobrar a consumidor final.',
             ]);
         }
 

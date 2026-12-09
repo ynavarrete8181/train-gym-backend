@@ -65,8 +65,8 @@ class RmTemporalController extends Controller
             ->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
             ->where('r.id', $rutinaId)
             ->where('r.plan_id', $planId)
-            ->where('p.cliente_id', $deportistaId)
-            ->first(['r.*', 'p.cliente_id']);
+            ->whereIn('p.id', app(EntrenamientoServicio::class)->planesVisiblesDelCliente((int) $deportistaId))
+            ->first(['r.*', DB::raw((int) $deportistaId.' as cliente_id')]);
         abort_unless($rutina, 404, 'La prescripción no pertenece a tu plan.');
 
         return $rutina;

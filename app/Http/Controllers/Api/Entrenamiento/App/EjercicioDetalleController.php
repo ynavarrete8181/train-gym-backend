@@ -21,7 +21,7 @@ class EjercicioDetalleController extends Controller
         $rutina = DB::table('entrenamiento.rutinas as r')
             ->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')
-            ->where('p.cliente_id', $deportistaId)
+            ->whereIn('p.id', app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->planesVisiblesDelCliente((int) $deportistaId))
             ->where('e.id', $id)
             ->when($rutinaId, fn ($q) => $q->where('r.id', $rutinaId))
             ->first(['r.*', 'p.objetivo as plan_objetivo', 'e.nombre', 'e.grupo_muscular', 'e.equipamiento', 'e.instrucciones', 'e.url_recurso', 'e.video_path']);
@@ -66,7 +66,8 @@ class EjercicioDetalleController extends Controller
         ]);
         $deportistaId = $this->deportistaId($request);
         $rutina = DB::table('entrenamiento.rutinas as r')->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
-            ->where('r.id', $datos['plan_ejercicio_id'])->where('r.plan_id', $datos['plan_id'])->where('p.cliente_id', $deportistaId)->first(['r.*']);
+            ->where('r.id', $datos['plan_ejercicio_id'])->where('r.plan_id', $datos['plan_id'])
+            ->whereIn('p.id', app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->planesVisiblesDelCliente((int) $deportistaId))->first(['r.*']);
         abort_unless($rutina, 404, 'La prescripción no pertenece a tu plan.');
 
         return DB::transaction(function () use ($datos, $deportistaId, $rutina): JsonResponse {

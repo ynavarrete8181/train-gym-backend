@@ -234,6 +234,7 @@ class EntrenamientoServicio
             ->leftJoin('seguridad.users as entrenadores', 'entrenamiento.planes.entrenador_id', '=', 'entrenadores.id')
             ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre');
 
+        $query->where('entrenamiento.planes.es_modelo', false);
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
         }
@@ -251,6 +252,264 @@ class EntrenamientoServicio
         return $this->obtenerPlan($this->guardarRetornandoId('entrenamiento.planes', $datos, $id));
     }
 
+    public const DIAS = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'];
+
+    /**
+     * Rutina completa de un plan para el editor «Armar rutina»: todas sus filas
+     * ordenadas por semana, día y orden, con el nombre del ejercicio.
+     */
+    public function rutinaDelPlan(int $planId): array
+    {
+        $plan = $this->obtenerPlan($planId);
+        $filas = DB::table('entrenamiento.rutinas as r')
+            ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')
+            ->where('r.plan_id', $planId)
+            ->orderBy('r.semana')->orderBy('r.orden')->orderBy('r.id')
+            ->get(['r.id', 'r.semana', 'r.dia', 'r.bloque', 'r.orden', 'r.ejercicio_id', 'e.nombre as ejercicio_nombre', 'e.grupo_muscular',
+                'r.series', 'r.repeticiones', 'r.tipo_carga', 'r.carga_objetivo', 'r.descanso_segundos', 'r.notas']);
+
+        return ['plan' => $plan, 'semanas' => max(1, (int) $filas->max('semana')), 'rutinas' => $filas->values()];
+    }
+
+    /**
+     * Guarda un día completo del plan: actualiza las filas que vienen con id, crea las nuevas
+     * y quita las que ya no están. Las sesiones ya entrenadas conservan su historial
+     * (sesiones_ejercicios copia los objetivos y su rutina_id queda en null).
+     */
+    public function guardarDiaRutina(int $planId, int $semana, string $dia, array $ejercicios): array
+    {
+        $this->obtenerPlan($planId);
+        DB::transaction(function () use ($planId, $semana, $dia, $ejercicios): void {
+            $actuales = DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->where('semana', $semana)->where('dia', $dia)->get()->keyBy('id');
+            $conservar = [];
+            foreach (array_values($ejercicios) as $i => $fila) {
+                $datos = $this->datosFilaRutina($fila) + ['plan_id' => $planId, 'semana' => $semana, 'dia' => $dia, 'orden' => $i + 1, 'updated_at' => now()];
+                $id = isset($fila['id']) ? (int) $fila['id'] : null;
+                if ($id && $actuales->has($id)) {
+                    $antes = $actuales->get($id);
+                    DB::table('entrenamiento.rutinas')->where('id', $id)->update($datos);
+                    // Si cambió la prescripción, el detalle por serie (si lo hubiera) dejaría de coincidir.
+                    if ($this->cambioPrescripcion($antes, $datos)) {
+                        DB::table('entrenamiento.rutina_series')->where('rutina_id', $id)->delete();
+                    }
+                    $conservar[] = $id;
+                } else {
+                    $conservar[] = DB::table('entrenamiento.rutinas')->insertGetId($datos + ['created_at' => now()]);
+                }
+            }
+            $quitar = $actuales->keys()->diff($conservar)->values();
+            if ($quitar->isNotEmpty()) {
+                DB::table('entrenamiento.rutinas')->whereIn('id', $quitar)->delete();
+            }
+            $this->auditar('entrenamiento', 'ACTUALIZAR', 'entrenamiento.rutinas', $planId,
+                (object) ['semana' => $semana, 'dia' => $dia, 'filas' => $actuales->count()],
+                (object) ['semana' => $semana, 'dia' => $dia, 'filas' => count($conservar), 'quitadas' => $quitar->all()],
+                'Rutina del día guardada desde Armar rutina.');
+        });
+
+        return $this->rutinaDelPlan($planId);
+    }
+
+    /**
+     * Copia un día a otros días, o una semana completa a otras semanas. El destino se
+     * reemplaza. Con incremento, la carga en kg o % del RM sube ese porcentaje por cada
+     * semana de distancia (semana 1 → 3 con 5 % = +10 %).
+     */
+    public function copiarRutina(int $planId, int $semanaOrigen, ?string $diaOrigen, array $destinos, float $incremento = 0): array
+    {
+        $this->obtenerPlan($planId);
+        $origen = DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->where('semana', $semanaOrigen)
+            ->when($diaOrigen, fn ($q) => $q->where('dia', $diaOrigen))
+            ->orderBy('orden')->orderBy('id')->get();
+        if ($origen->isEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['origen' => $diaOrigen ? 'Ese día no tiene ejercicios para copiar.' : 'Esa semana no tiene ejercicios para copiar.']);
+        }
+
+        DB::transaction(function () use ($planId, $semanaOrigen, $diaOrigen, $destinos, $incremento, $origen): void {
+            foreach ($destinos as $destino) {
+                $semana = (int) $destino['semana'];
+                $porcentaje = $incremento * ($semana - $semanaOrigen);
+                $dias = $diaOrigen ? [$destino['dia']] : $origen->pluck('dia')->unique()->values()->all();
+                if (! $diaOrigen) {
+                    // Copiar la semana deja el destino igual al origen: los días que el origen no tiene se vacían.
+                    DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->where('semana', $semana)->whereNotIn('dia', $dias)->delete();
+                }
+                foreach ($dias as $dia) {
+                    $filas = ($diaOrigen ? $origen : $origen->where('dia', $dia))->values()
+                        ->map(fn ($r) => array_merge((array) $r, ['id' => null, 'carga_objetivo' => self::cargaConIncremento($r->tipo_carga, $r->carga_objetivo, $porcentaje)]))
+                        ->all();
+                    $this->guardarDiaRutina($planId, $semana, $dia, $filas);
+                }
+            }
+        });
+
+        return $this->rutinaDelPlan($planId);
+    }
+
+    /** Sube la carga un porcentaje: kg redondeado a 0,5 y % del RM redondeado a 0,5 con tope de 100. RPE y libre no cambian. */
+    public static function cargaConIncremento(?string $tipoCarga, mixed $carga, float $porcentaje): ?float
+    {
+        if ($carga === null || $carga === '' || ! is_numeric($carga)) {
+            return null;
+        }
+        $valor = (float) $carga;
+        if ($porcentaje == 0 || ! in_array($tipoCarga, ['KG', 'PORCENTAJE_RM'], true)) {
+            return $valor;
+        }
+        $nuevo = max(0, round($valor * (1 + $porcentaje / 100) * 2) / 2);
+
+        return $tipoCarga === 'PORCENTAJE_RM' ? min(100.0, $nuevo) : $nuevo;
+    }
+
+    private function datosFilaRutina(array $fila): array
+    {
+        $tipo = $fila['tipo_carga'] ?? 'LIBRE';
+
+        return [
+            'ejercicio_id' => (int) $fila['ejercicio_id'],
+            'bloque' => filled($fila['bloque'] ?? null) ? trim($fila['bloque']) : null,
+            'series' => max(1, (int) ($fila['series'] ?? 1)),
+            'repeticiones' => filled($fila['repeticiones'] ?? null) ? trim((string) $fila['repeticiones']) : null,
+            'tipo_carga' => $tipo,
+            'carga_objetivo' => $tipo === 'LIBRE' || ! is_numeric($fila['carga_objetivo'] ?? null) ? null : (float) $fila['carga_objetivo'],
+            'descanso_segundos' => is_numeric($fila['descanso_segundos'] ?? null) ? (int) $fila['descanso_segundos'] : null,
+            'notas' => filled($fila['notas'] ?? null) ? trim($fila['notas']) : null,
+        ];
+    }
+
+    private function cambioPrescripcion(object $antes, array $datos): bool
+    {
+        foreach (['ejercicio_id', 'series', 'repeticiones', 'tipo_carga', 'carga_objetivo', 'descanso_segundos'] as $campo) {
+            if ((string) ($antes->{$campo} ?? '') !== (string) ($datos[$campo] ?? '') && ! (is_numeric($antes->{$campo}) && is_numeric($datos[$campo]) && (float) $antes->{$campo} === (float) $datos[$campo])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Rutinas modelo (planes sin cliente) con su membresía, sexo y tamaño. */
+    public function listarModelos(array $filtros)
+    {
+        $query = DB::table('entrenamiento.planes as pl')
+            ->join('membresias.planes as mp', 'mp.id', '=', 'pl.membresia_plan_id')
+            ->where('pl.es_modelo', true)
+            ->select('pl.*', 'mp.nombre as membresia_plan_nombre',
+                DB::raw('(SELECT COALESCE(MAX(r.semana), 0) FROM entrenamiento.rutinas r WHERE r.plan_id = pl.id) as semanas'),
+                DB::raw('(SELECT COUNT(*) FROM entrenamiento.rutinas r WHERE r.plan_id = pl.id) as ejercicios'),
+                DB::raw('(SELECT COUNT(*) FROM entrenamiento.planes c WHERE c.modelo_origen_id = pl.id) as copias'));
+        $this->buscar($query, $filtros['busqueda'] ?? null, ['pl.nombre', 'mp.nombre', 'pl.objetivo']);
+        $this->filtrarTexto($query, 'pl.nombre', $filtros['nombre'] ?? null);
+        $this->filtrarTexto($query, 'mp.nombre', $filtros['membresia'] ?? null);
+        $this->filtrarTexto($query, DB::raw("COALESCE(pl.genero, 'AMBOS')"), $filtros['genero'] ?? null);
+        $this->filtrarTexto($query, 'pl.estado', $filtros['estado'] ?? null);
+
+        return $query->orderBy('mp.nombre')->orderBy('pl.genero')->orderByDesc('pl.id')
+            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
+    }
+
+    public function guardarModelo(array $datos, ?int $id = null): object
+    {
+        if ($id && ! DB::table('entrenamiento.planes')->where('id', $id)->where('es_modelo', true)->exists()) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('La rutina modelo no existe.');
+        }
+        $datos = [
+            'nombre' => trim($datos['nombre']), 'objetivo' => $datos['objetivo'] ?? null, 'observaciones' => $datos['observaciones'] ?? null,
+            'membresia_plan_id' => (int) $datos['membresia_plan_id'], 'genero' => $datos['genero'] ?: null,
+            'estado' => $datos['estado'], 'es_modelo' => true, 'cliente_id' => null,
+        ] + ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]);
+        if ($datos['estado'] === 'ACTIVO') {
+            // Una sola rutina modelo activa por membresía y sexo: es la que ve el cliente en la app.
+            $choca = DB::table('entrenamiento.planes')->where('es_modelo', true)->where('estado', 'ACTIVO')
+                ->where('membresia_plan_id', $datos['membresia_plan_id'])
+                ->when($datos['genero'], fn ($q, $g) => $q->where('genero', $g), fn ($q) => $q->whereNull('genero'))
+                ->when($id, fn ($q) => $q->where('id', '<>', $id))->value('nombre');
+            if ($choca) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['estado' => "Ya hay una rutina modelo activa para esa membresía y sexo: «{$choca}». Pausa esa primero."]);
+            }
+        }
+
+        return $this->obtenerPlan($this->guardarRetornandoId('entrenamiento.planes', $datos, $id));
+    }
+
+    /**
+     * Copia una rutina modelo a un plan propio del cliente para personalizarla.
+     * Desde ese momento el cliente ve su plan propio en vez del modelo.
+     */
+    public function asignarModelo(int $modeloId, int $clienteId, string $fechaInicio, ?int $entrenadorId): object
+    {
+        $modelo = DB::table('entrenamiento.planes')->where('id', $modeloId)->where('es_modelo', true)->first();
+        if (! $modelo) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('La rutina modelo no existe.');
+        }
+
+        return DB::transaction(function () use ($modelo, $clienteId, $fechaInicio, $entrenadorId): object {
+            $semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->max('semana'));
+            $planId = $this->guardarRetornandoId('entrenamiento.planes', [
+                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => $modelo->nombre,
+                'objetivo' => $modelo->objetivo, 'observaciones' => $modelo->observaciones,
+                'fecha_inicio' => $fechaInicio,
+                'fecha_fin' => \Illuminate\Support\Carbon::parse($fechaInicio)->addWeeks($semanas)->subDay()->toDateString(),
+                'estado' => 'ACTIVO', 'es_modelo' => false, 'modelo_origen_id' => $modelo->id,
+            ], null);
+            DB::statement('INSERT INTO entrenamiento.rutinas (plan_id, ejercicio_id, semana, dia, bloque, series, repeticiones, carga_objetivo, tipo_carga, descanso_segundos, orden, notas, created_at, updated_at)
+                SELECT ?, ejercicio_id, semana, dia, bloque, series, repeticiones, carga_objetivo, tipo_carga, descanso_segundos, orden, notas, now(), now()
+                FROM entrenamiento.rutinas WHERE plan_id = ? ORDER BY semana, dia, orden', [$planId, $modelo->id]);
+
+            return $this->obtenerPlan($planId);
+        });
+    }
+
+    /**
+     * Rutina modelo que le toca a un cliente sin plan propio: la activa de la membresía
+     * vigente hoy y de su sexo (si no hay una para su sexo, la de «ambos»). La semana
+     * corre desde el inicio de la membresía y vuelve a empezar al terminar el modelo.
+     */
+    public function modeloParaCliente(int $clienteId): ?object
+    {
+        $hoy = now('America/Guayaquil')->toDateString();
+        $membresia = DB::table('membresias.membresias as m')
+            ->join('membresias.planes as p', 'p.id', '=', 'm.plan_id')
+            ->where('m.deportista_id', $clienteId)->where('m.estado', 'ACTIVA')
+            ->whereDate('m.fecha_inicio', '<=', $hoy)->whereDate('m.fecha_fin', '>=', $hoy)
+            ->orderByRaw("CASE WHEN p.tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")->orderByDesc('m.fecha_inicio')
+            ->first(['m.plan_id', 'm.fecha_inicio']);
+        if (! $membresia) {
+            return null;
+        }
+        $genero = DB::table('clientes.deportistas as d')->leftJoin('personas.personas as p', 'p.id', '=', 'd.persona_id')
+            ->where('d.id', $clienteId)->value(DB::raw('COALESCE(p.genero, d.genero)'));
+        $genero = in_array($genero, ['FEMENINO', 'MASCULINO'], true) ? $genero : null;
+
+        $modelo = DB::table('entrenamiento.planes')->where('es_modelo', true)->where('estado', 'ACTIVO')
+            ->where('membresia_plan_id', $membresia->plan_id)
+            ->where(fn ($q) => $q->whereNull('genero')->when($genero, fn ($q2) => $q2->orWhere('genero', $genero)))
+            ->orderByRaw('CASE WHEN genero IS NULL THEN 1 ELSE 0 END')->orderByDesc('id')
+            ->first(['id', 'nombre', 'objetivo', 'fecha_inicio', 'fecha_fin']);
+        if (! $modelo) {
+            return null;
+        }
+        $semanas = (int) DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->max('semana');
+        if ($semanas < 1) {
+            return null;
+        }
+        $transcurridas = intdiv((int) \Illuminate\Support\Carbon::parse($membresia->fecha_inicio)->startOfDay()->diffInDays(now('America/Guayaquil')->startOfDay()), 7);
+        $modelo->total_semanas = $semanas;
+        $modelo->semana_en_curso = ($transcurridas % $semanas) + 1;
+        $modelo->es_modelo = true;
+
+        return $modelo;
+    }
+
+    /** Planes cuyas rutinas puede ver y registrar el cliente en la app: los suyos y el modelo que le toca. */
+    public function planesVisiblesDelCliente(int $clienteId): array
+    {
+        $propios = DB::table('entrenamiento.planes')->where('cliente_id', $clienteId)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $modelo = $this->modeloParaCliente($clienteId);
+
+        return $modelo ? [...$propios, (int) $modelo->id] : $propios;
+    }
+
     public function listarRutinas(array $filtros)
     {
         $query = DB::table('entrenamiento.rutinas')
@@ -261,6 +520,7 @@ class EntrenamientoServicio
             ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
 
+        $query->where('entrenamiento.planes.es_modelo', false);
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
         }
@@ -432,13 +692,19 @@ class EntrenamientoServicio
 
     private function obtenerPlan(int $id): object
     {
-        return DB::table('entrenamiento.planes')
-            ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
+        $plan = DB::table('entrenamiento.planes')
+            ->leftJoin('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
+            ->leftJoin('membresias.planes as mp', 'mp.id', '=', 'entrenamiento.planes.membresia_plan_id')
             ->leftJoin('seguridad.users as clientes', 'clientes.deportistas.usuario_id', '=', 'clientes.id')
             ->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')
             ->leftJoin('seguridad.users as entrenadores', 'entrenamiento.planes.entrenador_id', '=', 'entrenadores.id')
-            ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre')
+            ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre', 'mp.nombre as membresia_plan_nombre')
             ->where('entrenamiento.planes.id', $id)->first();
+        if (! $plan) {
+            throw new \Illuminate\Database\Eloquent\ModelNotFoundException('El plan de entrenamiento no existe.');
+        }
+
+        return $plan;
     }
 
     private function obtenerRutina(int $id): object

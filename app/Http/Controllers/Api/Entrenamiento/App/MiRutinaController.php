@@ -53,20 +53,28 @@ class MiRutinaController extends Controller
             ->orderByDesc('pl.id')
             ->first(['pl.id', 'pl.nombre', 'pl.objetivo', 'pl.fecha_inicio', 'pl.fecha_fin']);
 
-        if (! $plan) {
+        $entrenamiento = app(EntrenamientoServicio::class);
+        // Sin plan propio, el cliente ve la rutina modelo de su membresía y su sexo.
+        $modelo = $plan ? null : $entrenamiento->modeloParaCliente((int) $deportista->id);
+        if (! $plan && ! $modelo) {
             return $this->vacio('SIN_PLAN_ENTRENAMIENTO', 'Todavía no tienes un plan de entrenamiento activo configurado.');
         }
 
-        $totalSemanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $plan->id)->max('semana'));
-        // Sin semana elegida, se abre la semana en curso según el inicio del plan.
-        $semanaEnCurso = intdiv((int) \Illuminate\Support\Carbon::parse($plan->fecha_inicio)->startOfDay()
-            ->diffInDays(now('America/Guayaquil')->startOfDay()), 7) + 1;
+        if ($modelo) {
+            $plan = $modelo;
+            $totalSemanas = $modelo->total_semanas;
+            $semanaEnCurso = $modelo->semana_en_curso;
+        } else {
+            $totalSemanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $plan->id)->max('semana'));
+            // Sin semana elegida, se abre la semana en curso según el inicio del plan.
+            $semanaEnCurso = intdiv((int) \Illuminate\Support\Carbon::parse($plan->fecha_inicio)->startOfDay()
+                ->diffInDays(now('America/Guayaquil')->startOfDay()), 7) + 1;
+        }
         $semana = (int) ($datos['semana'] ?? min($totalSemanas, max(1, $semanaEnCurso)));
-        $dia = $datos['dia'] ?? mb_strtoupper(now()->locale('es')->isoFormat('dddd'));
+        $dia = $datos['dia'] ?? mb_strtoupper(now('America/Guayaquil')->locale('es')->isoFormat('dddd'));
         $dia = strtr($dia, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U']);
 
         // Misma regla de "último RM" que la pizarra del entrenador.
-        $entrenamiento = app(EntrenamientoServicio::class);
         $ultimosRm = $entrenamiento->ultimosRmPorEjercicio((int) $deportista->id);
 
         $ejercicios = DB::table('entrenamiento.rutinas as r')
@@ -139,6 +147,7 @@ class MiRutinaController extends Controller
                 'id' => $plan->id,
                 'nombre' => $plan->nombre,
                 'objetivo' => $plan->objetivo,
+                'es_modelo' => (bool) $modelo,
             ],
             'semana' => $semana,
             'dia' => $dia,

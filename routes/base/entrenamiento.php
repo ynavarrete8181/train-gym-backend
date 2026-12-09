@@ -47,6 +47,21 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
         Route::put('rutinas/{id}', [EntrenamientoControlador::class, 'guardarRutina'])->name('entrenamiento.rutinas.update');
     });
 
+    // Armar rutina (plan del cliente o rutina modelo): un día completo por vez y copia de días o semanas.
+    Route::get('planes/{id}/rutina', [EntrenamientoControlador::class, 'rutinaDelPlan'])->whereNumber('id')
+        ->middleware('base.permiso:ENTRENAMIENTO-RUTINAS,ENTRENAMIENTO-PLANES')
+        ->name('entrenamiento.planes.rutina');
+    Route::middleware(['base.permiso:ENTRENAMIENTO-RUTINAS'])->group(function (): void {
+        Route::put('planes/{id}/rutina/dia', [EntrenamientoControlador::class, 'guardarDiaRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.dia');
+        Route::post('planes/{id}/rutina/copiar', [EntrenamientoControlador::class, 'copiarRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.copiar');
+
+        // Rutinas modelo por membresía y sexo.
+        Route::get('rutinas-modelo', [EntrenamientoControlador::class, 'modelos'])->name('entrenamiento.rutinas-modelo.index');
+        Route::post('rutinas-modelo', [EntrenamientoControlador::class, 'guardarModelo'])->name('entrenamiento.rutinas-modelo.store');
+        Route::put('rutinas-modelo/{id}', [EntrenamientoControlador::class, 'guardarModelo'])->whereNumber('id')->name('entrenamiento.rutinas-modelo.update');
+        Route::post('rutinas-modelo/{id}/asignar', [EntrenamientoControlador::class, 'asignarModelo'])->whereNumber('id')->name('entrenamiento.rutinas-modelo.asignar');
+    });
+
     Route::get('evaluaciones-fisicas/deportistas', [PruebasRendimientoControlador::class, 'deportistas'])
         ->middleware('base.permiso:ENTRENAMIENTO-EVALUACIONES');
     Route::get('deportistas/{id}/pruebas-rendimiento', [PruebasRendimientoControlador::class, 'listar'])

@@ -249,6 +249,7 @@ class PlanControlador extends Controller
             'generar_venta' => 'boolean',
             'requiere_pago' => 'boolean',
             'requiere_entrenador' => 'boolean',
+            'permite_consumidor_final' => 'boolean',
             'renovable' => 'boolean',
             'requiere_modalidades' => 'boolean',
             'activo' => 'boolean',
@@ -349,6 +350,15 @@ class PlanControlador extends Controller
         $datos['modalidades'] = $requiereModalidades ? $modalidades : [];
 
         $requiereEntrenador = (bool) ($datos['requiere_entrenador'] ?? false);
+
+        // Cobrar a consumidor final solo cabe en un pase diario: es una entrada de un día,
+        // sin contrato. Si requiere entrenador, se coordina en recepción (no se asigna en el sistema).
+        if (! empty($datos['permite_consumidor_final']) && ($datos['tipo_producto'] ?? null) !== 'PASE_DIARIO') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'permite_consumidor_final' => 'Solo un pase diario se puede cobrar a consumidor final.',
+            ]);
+        }
+
         $servicioIds = collect($datos['servicio_ids'] ?? [])
             ->map(fn ($servicioId) => (int) $servicioId)
             ->filter()

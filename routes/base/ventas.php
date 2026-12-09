@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Ventas\Web\CarteraControlador;
+use App\Http\Controllers\Api\Ventas\Web\ComprobanteWhatsAppControlador;
 use App\Http\Controllers\Api\Ventas\Web\TurnoCajaControlador;
 use App\Http\Controllers\Api\Ventas\Web\VentaControlador;
 use Illuminate\Support\Facades\Route;
@@ -49,6 +50,8 @@ Route::middleware(['base.auth'])->prefix('ventas')->group(function (): void {
         Route::get('comprobantes', [VentaControlador::class, 'comprobantes'])->name('ventas.comprobantes.index');
         Route::post('ventas/{id}/anular-pagada', [VentaControlador::class, 'anularVentaPagada'])->whereNumber('id')->name('ventas.ventas.anular-pagada');
         Route::post('comprobantes/{id}/reenviar', [VentaControlador::class, 'reenviarComprobante'])->name('ventas.comprobantes.reenviar');
+        Route::post('comprobantes/{id}/whatsapp', [ComprobanteWhatsAppControlador::class, 'enviar'])->whereNumber('id')->name('ventas.comprobantes.whatsapp');
+        Route::get('comprobantes/{id}/whatsapp', [ComprobanteWhatsAppControlador::class, 'historial'])->whereNumber('id')->name('ventas.comprobantes.whatsapp.historial');
     });
 
     require __DIR__.'/ventas/reportes.php';

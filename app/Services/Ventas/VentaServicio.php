@@ -219,6 +219,7 @@ class VentaServicio
                 'v.*',
                 DB::raw("COALESCE(NULLIF(TRIM(persona.nombre_completo), ''), NULLIF(TRIM(cu.name), ''), 'Consumidor final') as cliente_nombre"),
                 DB::raw("COALESCE(NULLIF(TRIM(persona.email), ''), NULLIF(TRIM(cu.email), '')) as cliente_email"),
+                DB::raw("COALESCE(NULLIF(TRIM(persona.telefono), ''), NULLIF(TRIM(d.telefono), '')) as cliente_telefono"),
                 DB::raw("COALESCE(NULLIF(TRIM(persona.identificacion), ''), NULLIF(TRIM(cu.cedula), '')) as cliente_identificacion"),
                 'd.codigo_deportista',
                 'c.nombre as caja_nombre',
@@ -671,6 +672,8 @@ class VentaServicio
                 DB::raw("COALESCE(NULLIF(TRIM(persona_cliente.nombre_completo), ''), NULLIF(TRIM(cliente_user.name), ''), 'Consumidor final') as cliente_nombre"),
                 DB::raw("COALESCE(NULLIF(TRIM(persona_cliente.identificacion), ''), NULLIF(TRIM(cliente_user.cedula), '')) as cliente_identificacion"),
                 DB::raw("COALESCE(NULLIF(TRIM(persona_cliente.email), ''), NULLIF(TRIM(cliente_user.email), '')) as cliente_email"),
+                DB::raw("COALESCE(NULLIF(TRIM(persona_cliente.telefono), ''), NULLIF(TRIM(clientes.deportistas.telefono), '')) as cliente_telefono"),
+                DB::raw("(SELECT ce.estado FROM ventas.comprobante_envios ce WHERE ce.comprobante_id = ventas.comprobantes.id AND ce.canal = 'WHATSAPP' ORDER BY ce.id DESC LIMIT 1) as whatsapp_estado"),
                 DB::raw('COALESCE(caja_venta.sede_id, membresia_sede.sede_id) as sede_id'),
                 DB::raw($tienePagador
                     ? "(SELECT TRIM(pg.nombre_completo) FROM ventas.pagos px JOIN personas.personas pg ON pg.id = px.pagador_persona_id WHERE px.venta_id = ventas.ventas.id AND px.estado = 'CONFIRMADO' ORDER BY px.id DESC LIMIT 1) as pagador_nombre"

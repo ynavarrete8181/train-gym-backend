@@ -1383,8 +1383,8 @@ class VentaPosServicio
         if (! $plan) {
             throw ValidationException::withMessages(['detalles' => 'El pase diario seleccionado no está activo.']);
         }
-        if ($plan->requiere_entrenador) {
-            throw ValidationException::withMessages(['detalles' => 'El Pase Diario Dirigido necesita entrenador y horario: véndelo a un cliente registrado.']);
+        if ($plan->requiere_entrenador || ! ($plan->permite_consumidor_final ?? false)) {
+            throw ValidationException::withMessages(['detalles' => "«{$plan->nombre}» no está habilitado para consumidor final: véndelo a un cliente registrado."]);
         }
         $sedeId = (int) $turno->sede_id;
         $precio = round((float) (DB::table('membresias.plan_precios_sede')->where('plan_id', $plan->id)
@@ -1687,6 +1687,10 @@ class VentaPosServicio
         $columnas[] = Schema::connection('pgsql')->hasColumn('membresias.planes', 'tipo_cobro')
             ? 'p.tipo_cobro'
             : DB::raw("'PAGO_UNICO'::varchar as tipo_cobro");
+
+        $columnas[] = Schema::connection('pgsql')->hasColumn('membresias.planes', 'permite_consumidor_final')
+            ? 'p.permite_consumidor_final'
+            : DB::raw('false as permite_consumidor_final');
 
         return $query
             ->select($columnas)

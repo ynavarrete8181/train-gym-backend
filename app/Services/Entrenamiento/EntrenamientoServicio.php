@@ -18,6 +18,8 @@ class EntrenamientoServicio
         $this->filtrarTexto($query, 'nombre', $filtros['nombre'] ?? null);
         $this->filtrarTexto($query, 'grupo_muscular', $filtros['grupo'] ?? null);
         $this->filtrarTexto($query, 'equipamiento', $filtros['equipamiento'] ?? null);
+        $this->filtrarTexto($query, DB::raw("COALESCE(tipo_entrenamiento, 'Sin tipo')"), $filtros['tipo'] ?? null);
+        $this->filtrarTexto($query, DB::raw("CASE WHEN video_path IS NOT NULL OR NULLIF(url_recurso, '') IS NOT NULL THEN 'Con video' ELSE 'Sin video' END"), $filtros['video'] ?? null);
         $this->filtrarBooleano($query, 'activo', $filtros['estado'] ?? null);
 
         $pagina = $query->orderBy('nombre')->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
@@ -75,15 +77,20 @@ class EntrenamientoServicio
 
     public function obtenerPizarra(int $planId, int $semana, string $dia): array
     {
+        // También sirve para una rutina modelo (sin cliente): se muestra la prescripción
+        // (% del RM, RPE…) sin convertir a kilos, porque cada persona tiene su propio RM.
         $plan = DB::table('entrenamiento.planes as p')
-            ->join('clientes.deportistas as d', 'd.id', '=', 'p.cliente_id')
+            ->leftJoin('clientes.deportistas as d', 'd.id', '=', 'p.cliente_id')
             ->leftJoin('seguridad.users as u', 'u.id', '=', 'd.usuario_id')
             ->leftJoin('personas.personas as pu', 'pu.id', '=', 'd.persona_id')
+            ->leftJoin('membresias.planes as mp', 'mp.id', '=', 'p.membresia_plan_id')
             ->where('p.id', $planId)
-            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', DB::raw('COALESCE(pu.nombre_completo, u.name, d.codigo_deportista) as deportista_nombre'), 'd.codigo_deportista']);
+            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', 'p.es_modelo', 'p.genero', 'mp.nombre as membresia_plan_nombre',
+                DB::raw('COALESCE(pu.nombre_completo, u.name, d.codigo_deportista) as deportista_nombre'), 'd.codigo_deportista']);
         abort_unless($plan, 404, 'Plan no encontrado.');
+        $plan->semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->max('semana'));
 
-        $ultimosRm = null;
+        $ultimosRm = $plan->cliente_id ? null : collect();
         $rutinas = DB::table('entrenamiento.rutinas as r')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'r.ejercicio_id')
             ->where('r.plan_id', $planId)->where('r.semana', $semana)->where('r.dia', $dia)
@@ -649,6 +656,12 @@ class EntrenamientoServicio
             'entrenadores' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['seguridad.users.id', 'seguridad.users.name as nombre']),
             'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular']),
             'planes' => DB::table('entrenamiento.planes')->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
+            'listas_ejercicio' => [
+                'grupos' => config('entrenamiento.grupos_musculares'),
+                'equipamientos' => config('entrenamiento.equipamientos'),
+                'tipos' => config('entrenamiento.tipos_entrenamiento'),
+            ],
+            'subir_videos' => (bool) config('entrenamiento.subir_videos'),
         ];
     }
 
@@ -658,6 +671,7 @@ class EntrenamientoServicio
             'nombre' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'grupo' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('grupo_muscular')->pluck('grupo_muscular')->values(),
             'equipamiento' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('equipamiento')->pluck('equipamiento')->values(),
+            'tipo' => DB::table('entrenamiento.ejercicios')->selectRaw("DISTINCT COALESCE(tipo_entrenamiento, 'Sin tipo') as tipo")->orderBy('tipo')->pluck('tipo')->values(),
             'cliente' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->selectRaw('DISTINCT COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')->orderBy('nombre')->pluck('nombre')->values(),
             'entrenador' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->distinct()->orderBy('seguridad.users.name')->pluck('seguridad.users.name')->values(),
             'plan' => DB::table('entrenamiento.planes')->distinct()->orderBy('nombre')->pluck('nombre')->values(),

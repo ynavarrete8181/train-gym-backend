@@ -40,7 +40,10 @@ class LoginController extends Controller
                 'id' => $login['usuario']->id,
                 'name' => $login['usuario']->name,
                 'email' => $login['usuario']->email,
+                'cedula' => $login['usuario']->cedula,
                 'usr_tipo' => $login['usuario']->usr_tipo,
+                'rol_nombre' => \Illuminate\Support\Facades\DB::table('seguridad.cpu_userrole')
+                    ->where('id_userrole', $login['usuario']->usr_tipo)->value('role'),
             ],
             'menuItems' => $this->menuService->obtenerMenuUsuario($login['usuario']),
         ]);

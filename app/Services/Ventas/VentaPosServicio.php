@@ -956,6 +956,50 @@ class VentaPosServicio
         });
     }
 
+    /**
+     * Cobra el saldo de una cuenta abierta tal como está, sin editar sus líneas.
+     * Arma el mismo detalle que envía la web al abrir la cuenta (la línea de la
+     * membresía queda ligada a su contrato) y usa el cobro normal del POS, con
+     * todas sus reglas: turno propio abierto, sede, saldo y comprobante único.
+     */
+    public function cobrarSaldoCuenta(int $ventaId, array $pagos, int $usuarioId, ?string $observaciones = null): object
+    {
+        $venta = $this->ventas->detalleVenta($ventaId, $usuarioId);
+        if (! in_array(strtoupper((string) $venta->estado), ['PENDIENTE', 'PARCIAL'], true)) {
+            throw ValidationException::withMessages(['venta_id' => 'Esta cuenta ya no está pendiente de cobro.']);
+        }
+
+        $detalles = collect($venta->detalles ?? [])->values()->map(function ($fila, int $indice) use ($venta): array {
+            $contractual = (bool) $venta->membresia_id && (
+                strtoupper((string) ($fila->tipo_item ?? '')) === 'MEMBRESIA' || (! ($fila->tipo_item ?? null) && $indice === 0)
+            );
+
+            return [
+                'tipo' => strtoupper((string) ($fila->tipo_item ?: ($contractual ? 'MEMBRESIA' : 'OTRO'))),
+                'referencia_id' => $fila->referencia_id ?: ($contractual ? $venta->membresia_plan_id : null),
+                'membresia_id' => $contractual ? $venta->membresia_id : null,
+                'producto_id' => $fila->producto_id ?: null,
+                'descripcion' => $fila->descripcion,
+                'cantidad' => (float) $fila->cantidad,
+                'precio_unitario' => (float) $fila->precio_unitario,
+                'total_linea' => (float) $fila->total_linea,
+            ];
+        })->all();
+        if (! $detalles) {
+            throw ValidationException::withMessages(['venta_id' => 'La cuenta no tiene líneas para cobrar.']);
+        }
+
+        return $this->cobrar([
+            'cliente_id' => $venta->cliente_id,
+            'membresia_id' => $venta->membresia_id,
+            'descuento' => (float) $venta->descuento,
+            'impuesto' => (float) $venta->impuesto,
+            'observaciones' => $observaciones ?: $venta->observaciones,
+            'pagos' => $pagos,
+            'detalles' => $detalles,
+        ], $usuarioId, $ventaId);
+    }
+
     public function cobrar(array $datos, int $usuarioId, ?int $ventaId = null): object
     {
         return DB::transaction(function () use ($datos, $usuarioId, $ventaId): object {

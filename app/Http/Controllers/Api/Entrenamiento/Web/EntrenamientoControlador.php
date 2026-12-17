@@ -80,9 +80,9 @@ class EntrenamientoControlador extends Controller
     {
         $datos = $request->validate([
             'nombre' => ['required', 'string', 'max:150', Rule::unique('pgsql.entrenamiento.ejercicios', 'nombre')->ignore($id)],
-            'grupo_muscular' => 'required|string|max:60',
-            'equipamiento' => 'required|string|max:80',
-            'tipo_entrenamiento' => 'nullable|string|max:80',
+            'grupo_muscular' => ['required', 'string', Rule::in(config('entrenamiento.grupos_musculares'))],
+            'equipamiento' => ['required', 'string', Rule::in(config('entrenamiento.equipamientos'))],
+            'tipo_entrenamiento' => ['nullable', 'string', Rule::in(config('entrenamiento.tipos_entrenamiento'))],
             'instrucciones' => 'nullable|string',
             'url_recurso' => ['nullable', 'url', 'max:2000', 'regex:/^https:\/\//i'],
             'activo' => 'boolean',
@@ -105,6 +105,9 @@ class EntrenamientoControlador extends Controller
 
     public function subirVideoEjercicio(Request $request, int $id)
     {
+        if (! config('entrenamiento.subir_videos')) {
+            throw ValidationException::withMessages(['video' => 'La subida de videos no está habilitada en este servidor: pega el enlace de YouTube del ejercicio.']);
+        }
         $datos = $request->validate([
             'video' => 'required|file|mimes:mp4,webm,mov|max:51200',
         ]);

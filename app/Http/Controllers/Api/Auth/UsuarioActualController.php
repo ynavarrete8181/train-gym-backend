@@ -26,6 +26,7 @@ class UsuarioActualController extends Controller
                 'nombres' => $usuario->nombres,
                 'apellidos' => $usuario->apellidos,
                 'email' => $usuario->email,
+                'cedula' => $usuario->cedula,
                 'usr_tipo' => $usuario->usr_tipo,
                 'rol_nombre' => $rol,
             ],

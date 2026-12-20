@@ -243,35 +243,6 @@ class VentaControlador extends Controller
         return ApiResponse::exito('Cuenta cobrada correctamente.', $respuesta, [], 200);
     }
 
-    /** Cobra el saldo de una cuenta abierta sin editarla (usado por la app de recepción). */
-    public function cobrarSaldoCuentaPos(Request $request, int $id)
-    {
-        $datos = $request->validate([
-            'observaciones' => 'nullable|string|max:1000',
-            'pagos' => 'required|array|min:1',
-            'pagos.*.metodo_pago' => 'required|string|in:EFECTIVO,TARJETA,TRANSFERENCIA,DEPOSITO,OTRO',
-            'pagos.*.monto' => 'required|numeric|min:0.01',
-            'pagos.*.efectivo_recibido' => 'nullable|numeric|min:0',
-            'pagos.*.cambio_entregado' => 'nullable|numeric|min:0',
-            'pagos.*.referencia' => 'nullable|string|max:120',
-            'pagos.*.institucion_financiera_id' => 'nullable|integer|exists:pgsql.configuracion.instituciones_financieras,id',
-            'pagos.*.observaciones' => 'nullable|string|max:1000',
-        ]);
-        $usuarioId = (int) $request->user()->id;
-        $venta = $this->pos->cobrarSaldoCuenta($id, $datos['pagos'], $usuarioId, $datos['observaciones'] ?? null);
-        $respuesta = (array) $venta;
-
-        if (strtoupper((string) ($venta->estado ?? '')) === 'PAGADA') {
-            try {
-                $respuesta['correo_comprobante'] = $this->comprobantesCorreo->enviar((int) $venta->id, $usuarioId);
-            } catch (\Throwable $e) {
-                $respuesta['correo_comprobante'] = ['ok' => false, 'mensaje' => $e->getMessage()];
-            }
-        }
-
-        return ApiResponse::exito('Cuenta cobrada correctamente.', $respuesta);
-    }
-
     /** Un tutor paga en una sola operación las cuentas que tiene a cargo. */
     public function cobrarGrupoPos(Request $request)
     {

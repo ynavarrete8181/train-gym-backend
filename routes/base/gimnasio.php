@@ -36,6 +36,10 @@ Route::middleware(['base.auth'])->prefix('gimnasio')->group(function (): void {
     Route::get('mi-entrenamiento/deportistas', [MiTrabajoEntrenadorControlador::class, 'deportistas'])
         ->middleware('base.permiso:ENTRENADOR-MIS-DEPORTISTAS')
         ->name('gimnasio.mi-entrenamiento.deportistas');
+    // Con id, el alcance del entrenador decide si puede ver a ese deportista.
+    Route::get('mi-entrenamiento/deportistas/{id}/rutina', [MiTrabajoEntrenadorControlador::class, 'rutina'])->whereNumber('id')
+        ->middleware('base.permiso:ENTRENADOR-MIS-DEPORTISTAS')
+        ->name('gimnasio.mi-entrenamiento.deportistas.rutina');
     Route::get('mi-entrenamiento/agenda', [MiTrabajoEntrenadorControlador::class, 'agenda'])
         ->middleware('base.permiso:ENTRENADOR-MI-AGENDA')
         ->name('gimnasio.mi-entrenamiento.agenda');

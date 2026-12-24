@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\Api\Equipo\Web;
 
 use App\Http\Controllers\Controller;
+use App\Services\Entrenamiento\EntrenamientoServicio;
+use App\Services\Entrenamiento\RutinaDeportistaServicio;
+use App\Services\Equipo\AlcanceEntrenadorServicio;
 use App\Services\Equipo\AsignacionEntrenadorClienteServicio;
 use App\Services\Equipo\EntrenadorServicio;
 use App\Support\ApiResponse;
@@ -24,6 +27,19 @@ class MiTrabajoEntrenadorControlador extends Controller
             'Deportistas asignados consultados.',
             $this->asignaciones->listarPorEntrenador((int) $entrenador->id, 'ACTIVO'),
         );
+    }
+
+    /** Lo que debe dirigir quien ejecuta: solo lectura, con los mismos kilos que ve el deportista. */
+    public function rutina(Request $request, int $id, RutinaDeportistaServicio $rutinas, AlcanceEntrenadorServicio $alcance): JsonResponse
+    {
+        $alcance->autorizar($request->user(), $id);
+        $datos = $request->validate([
+            'semana' => 'nullable|integer|min:1|max:52',
+            'dia' => 'nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
+        ]);
+        $rutina = $rutinas->consultar($id, isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia'] ?? null);
+
+        return ApiResponse::exito($rutina['mensaje'] ?? 'Rutina del deportista consultada.', $rutina);
     }
 
     public function agenda(Request $request): JsonResponse

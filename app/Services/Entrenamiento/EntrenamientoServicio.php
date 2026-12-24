@@ -20,6 +20,7 @@ class EntrenamientoServicio
         $this->filtrarTexto($query, 'equipamiento', $filtros['equipamiento'] ?? null);
         $this->filtrarTexto($query, DB::raw("COALESCE(tipo_entrenamiento, 'Sin tipo')"), $filtros['tipo'] ?? null);
         $this->filtrarTexto($query, DB::raw("CASE WHEN video_path IS NOT NULL OR NULLIF(url_recurso, '') IS NOT NULL THEN 'Con video' ELSE 'Sin video' END"), $filtros['video'] ?? null);
+        $this->filtrarBooleano($query, 'mide_rm', $filtros['rm'] ?? null);
         $this->filtrarBooleano($query, 'activo', $filtros['estado'] ?? null);
 
         $pagina = $query->orderBy('nombre')->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
@@ -572,7 +573,21 @@ class EntrenamientoServicio
 
     public function guardarRm(array $datos, ?int $id = null): object
     {
+        $this->validarEjercicioConRm((int) $datos['ejercicio_id'], $id);
+
         return $this->obtenerRm($this->guardarRetornandoId('entrenamiento.rm_registros', $datos, $id));
+    }
+
+    /** Solo se toma RM a los ejercicios marcados por el entrenador; un registro anterior puede corregirse sin cambiar de ejercicio. */
+    private function validarEjercicioConRm(int $ejercicioId, ?int $registroId): void
+    {
+        if (DB::table('entrenamiento.ejercicios')->where('id', $ejercicioId)->value('mide_rm')) {
+            return;
+        }
+        $mismoEjercicio = $registroId && DB::table('entrenamiento.rm_registros')->where('id', $registroId)->where('ejercicio_id', $ejercicioId)->exists();
+        if (! $mismoEjercicio) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['ejercicio_id' => 'A este ejercicio no se le toma RM. Márcalo primero en el catálogo de Ejercicios.']);
+        }
     }
 
     /**
@@ -654,7 +669,7 @@ class EntrenamientoServicio
         return [
             'clientes' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->orderByRaw('COALESCE(pcli.nombre_completo, seguridad.users.name)')->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', DB::raw('COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')]),
             'entrenadores' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['seguridad.users.id', 'seguridad.users.name as nombre']),
-            'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular']),
+            'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular', 'mide_rm']),
             'planes' => DB::table('entrenamiento.planes')->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
             'listas_ejercicio' => [
                 'grupos' => config('entrenamiento.grupos_musculares'),

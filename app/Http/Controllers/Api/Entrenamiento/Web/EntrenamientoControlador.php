@@ -85,6 +85,7 @@ class EntrenamientoControlador extends Controller
             'tipo_entrenamiento' => ['nullable', 'string', Rule::in(config('entrenamiento.tipos_entrenamiento'))],
             'instrucciones' => 'nullable|string',
             'url_recurso' => ['nullable', 'url', 'max:2000', 'regex:/^https:\/\//i'],
+            'mide_rm' => 'sometimes|boolean',
             'activo' => 'boolean',
         ]);
 

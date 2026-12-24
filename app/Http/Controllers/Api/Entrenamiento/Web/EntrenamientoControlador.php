@@ -143,6 +143,7 @@ class EntrenamientoControlador extends Controller
             'cliente_id' => 'required|exists:pgsql.clientes.deportistas,id',
             'entrenador_id' => 'nullable|exists:pgsql.seguridad.users,id',
             'nombre' => 'required|string|max:150',
+            'sistema' => ['sometimes', 'nullable', Rule::in(config('entrenamiento.sistemas'))],
             'objetivo' => 'nullable|string',
             'fecha_inicio' => 'required|date',
             'fecha_fin' => 'nullable|date|after_or_equal:fecha_inicio',
@@ -174,6 +175,10 @@ class EntrenamientoControlador extends Controller
             'ejercicios.*.carga_objetivo' => 'nullable|numeric|min:0|max:1000',
             'ejercicios.*.descanso_segundos' => 'nullable|integer|min:0|max:3600',
             'ejercicios.*.notas' => 'nullable|string|max:500',
+            'ejercicios.*.series_detalle' => 'nullable|array|max:20',
+            'ejercicios.*.series_detalle.*' => 'array',
+            'ejercicios.*.series_detalle.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.series_detalle.*.carga' => 'nullable|numeric|min:0|max:1000',
         ]);
         $this->validarCargas($datos['ejercicios']);
 
@@ -216,6 +221,7 @@ class EntrenamientoControlador extends Controller
             'nombre' => 'required|string|max:150',
             'membresia_plan_id' => 'required|integer|exists:pgsql.membresias.planes,id',
             'genero' => 'nullable|in:FEMENINO,MASCULINO',
+            'sistema' => ['sometimes', 'nullable', Rule::in(config('entrenamiento.sistemas'))],
             'objetivo' => 'nullable|string|max:1000',
             'observaciones' => 'nullable|string|max:1000',
             'estado' => 'required|in:BORRADOR,ACTIVO,PAUSADO',
@@ -238,13 +244,14 @@ class EntrenamientoControlador extends Controller
     private function validarCargas(array $ejercicios): void
     {
         foreach ($ejercicios as $i => $fila) {
-            $carga = $fila['carga_objetivo'] ?? null;
-            if ($carga === null || $carga === '') {
-                continue;
-            }
             $tope = match ($fila['tipo_carga']) { 'PORCENTAJE_RM' => 100, 'RPE' => 10, default => 1000 };
-            if ((float) $carga > $tope) {
-                throw ValidationException::withMessages(["ejercicios.$i.carga_objetivo" => "Fila ".($i + 1).": la carga no puede pasar de {$tope}."]);
+            if ((float) ($fila['carga_objetivo'] ?? 0) > $tope) {
+                throw ValidationException::withMessages(["ejercicios.$i.carga_objetivo" => 'Fila '.($i + 1).": la carga no puede pasar de {$tope}."]);
+            }
+            foreach ($fila['series_detalle'] ?? [] as $n => $serie) {
+                if ((float) ($serie['carga'] ?? 0) > $tope) {
+                    throw ValidationException::withMessages(["ejercicios.$i.series_detalle.$n.carga" => 'Fila '.($i + 1).', serie '.($n + 1).": la carga no puede pasar de {$tope}."]);
+                }
             }
         }
     }

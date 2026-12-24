@@ -250,6 +250,7 @@ class EntrenamientoServicio
         $this->buscar($query, $filtros['busqueda'] ?? null, ['entrenamiento.planes.nombre', 'COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)', 'entrenadores.name', 'entrenamiento.planes.estado']);
         $this->filtrarTexto($query, DB::raw('COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista)'), $filtros['cliente'] ?? null);
         $this->filtrarTexto($query, 'entrenadores.name', $filtros['entrenador'] ?? null);
+        $this->filtrarTexto($query, DB::raw("COALESCE(entrenamiento.planes.sistema, 'Sin sistema')"), $filtros['sistema'] ?? null);
         $this->filtrarTexto($query, 'entrenamiento.planes.estado', $filtros['estado'] ?? null);
 
         return $query->orderByDesc('entrenamiento.planes.created_at')->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
@@ -275,6 +276,8 @@ class EntrenamientoServicio
             ->orderBy('r.semana')->orderBy('r.orden')->orderBy('r.id')
             ->get(['r.id', 'r.semana', 'r.dia', 'r.bloque', 'r.orden', 'r.ejercicio_id', 'e.nombre as ejercicio_nombre', 'e.grupo_muscular',
                 'r.series', 'r.repeticiones', 'r.tipo_carga', 'r.carga_objetivo', 'r.descanso_segundos', 'r.notas']);
+        $detalles = $this->detalleSeriesPorRutina($filas->pluck('id')->all());
+        $filas->each(fn ($fila) => $fila->series_detalle = $detalles[$fila->id] ?? null);
 
         return ['plan' => $plan, 'semanas' => max(1, (int) $filas->max('semana')), 'rutinas' => $filas->values()];
     }
@@ -291,18 +294,25 @@ class EntrenamientoServicio
             $actuales = DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->where('semana', $semana)->where('dia', $dia)->get()->keyBy('id');
             $conservar = [];
             foreach (array_values($ejercicios) as $i => $fila) {
+                // Sin la clave «series_detalle» (cliente anterior) se respeta el detalle ya guardado.
+                $enviaDetalle = array_key_exists('series_detalle', $fila);
+                [$fila, $detalle] = self::resolverSeries($fila);
                 $datos = $this->datosFilaRutina($fila) + ['plan_id' => $planId, 'semana' => $semana, 'dia' => $dia, 'orden' => $i + 1, 'updated_at' => now()];
                 $id = isset($fila['id']) ? (int) $fila['id'] : null;
                 if ($id && $actuales->has($id)) {
                     $antes = $actuales->get($id);
                     DB::table('entrenamiento.rutinas')->where('id', $id)->update($datos);
                     // Si cambió la prescripción, el detalle por serie (si lo hubiera) dejaría de coincidir.
-                    if ($this->cambioPrescripcion($antes, $datos)) {
+                    if ($enviaDetalle || $this->cambioPrescripcion($antes, $datos)) {
                         DB::table('entrenamiento.rutina_series')->where('rutina_id', $id)->delete();
                     }
                     $conservar[] = $id;
                 } else {
-                    $conservar[] = DB::table('entrenamiento.rutinas')->insertGetId($datos + ['created_at' => now()]);
+                    $id = DB::table('entrenamiento.rutinas')->insertGetId($datos + ['created_at' => now()]);
+                    $conservar[] = $id;
+                }
+                if ($detalle) {
+                    $this->insertarDetalleSeries($id, $datos, $detalle);
                 }
             }
             $quitar = $actuales->keys()->diff($conservar)->values();
@@ -333,7 +343,9 @@ class EntrenamientoServicio
             throw \Illuminate\Validation\ValidationException::withMessages(['origen' => $diaOrigen ? 'Ese día no tiene ejercicios para copiar.' : 'Esa semana no tiene ejercicios para copiar.']);
         }
 
-        DB::transaction(function () use ($planId, $semanaOrigen, $diaOrigen, $destinos, $incremento, $origen): void {
+        $detalles = $this->detalleSeriesPorRutina($origen->pluck('id')->all());
+
+        DB::transaction(function () use ($planId, $semanaOrigen, $diaOrigen, $destinos, $incremento, $origen, $detalles): void {
             foreach ($destinos as $destino) {
                 $semana = (int) $destino['semana'];
                 $porcentaje = $incremento * ($semana - $semanaOrigen);
@@ -344,7 +356,14 @@ class EntrenamientoServicio
                 }
                 foreach ($dias as $dia) {
                     $filas = ($diaOrigen ? $origen : $origen->where('dia', $dia))->values()
-                        ->map(fn ($r) => array_merge((array) $r, ['id' => null, 'carga_objetivo' => self::cargaConIncremento($r->tipo_carga, $r->carga_objetivo, $porcentaje)]))
+                        ->map(fn ($r) => array_merge((array) $r, [
+                            'id' => null,
+                            'carga_objetivo' => self::cargaConIncremento($r->tipo_carga, $r->carga_objetivo, $porcentaje),
+                            'series_detalle' => isset($detalles[$r->id]) ? array_map(fn (array $s): array => [
+                                'repeticiones' => $s['repeticiones'],
+                                'carga' => self::cargaConIncremento($r->tipo_carga, $s['carga'], $porcentaje),
+                            ], $detalles[$r->id]) : null,
+                        ]))
                         ->all();
                     $this->guardarDiaRutina($planId, $semana, $dia, $filas);
                 }
@@ -367,6 +386,60 @@ class EntrenamientoServicio
         $nuevo = max(0, round($valor * (1 + $porcentaje / 100) * 2) / 2);
 
         return $tipoCarga === 'PORCENTAJE_RM' ? min(100.0, $nuevo) : $nuevo;
+    }
+
+    /**
+     * Prescripción por serie (60 % × 7, 70 % × 5, 80 % × 3). Devuelve la fila con su
+     * resumen (número de series, repeticiones y carga de la primera) y el detalle, o
+     * null si todas las series son iguales: ahí basta la fila.
+     *
+     * @return array{0: array, 1: ?array}
+     */
+    public static function resolverSeries(array $fila): array
+    {
+        $detalle = array_map(fn (array $s): array => [
+            'repeticiones' => filled($s['repeticiones'] ?? null) ? trim((string) $s['repeticiones']) : null,
+            'carga' => ($fila['tipo_carga'] ?? 'LIBRE') !== 'LIBRE' && is_numeric($s['carga'] ?? null) ? (float) $s['carga'] : null,
+        ], array_values($fila['series_detalle'] ?? []));
+        unset($fila['series_detalle']);
+        if (! $detalle) {
+            return [$fila, null];
+        }
+
+        $repeticiones = array_column($detalle, 'repeticiones');
+        $iguales = count(array_unique(array_map('json_encode', $detalle))) === 1;
+        $resumen = count(array_unique($repeticiones)) === 1 ? $repeticiones[0] : implode(', ', array_map(fn ($r) => $r ?? '-', $repeticiones));
+        $fila['series'] = count($detalle);
+        $fila['repeticiones'] = $resumen === null ? null : mb_strimwidth($resumen, 0, 50, '…');
+        $fila['carga_objetivo'] = $detalle[0]['carga'];
+
+        return [$fila, $iguales ? null : $detalle];
+    }
+
+    private function insertarDetalleSeries(int $rutinaId, array $datos, array $detalle): void
+    {
+        $tipo = $datos['tipo_carga'];
+        DB::table('entrenamiento.rutina_series')->insert(array_map(fn (array $s, int $i): array => [
+            'rutina_id' => $rutinaId, 'numero_serie' => $i + 1, 'tipo_carga' => $tipo, 'repeticiones' => $s['repeticiones'],
+            'porcentaje_rm' => $tipo === 'PORCENTAJE_RM' ? $s['carga'] : null,
+            'carga_fija' => $tipo === 'KG' ? $s['carga'] : null,
+            'rpe' => $tipo === 'RPE' ? $s['carga'] : null,
+            'descanso_segundos' => $datos['descanso_segundos'], 'created_at' => now(), 'updated_at' => now(),
+        ], $detalle, array_keys($detalle)));
+    }
+
+    /** Detalle por serie de cada rutina, solo cuando alguna serie es distinta. */
+    private function detalleSeriesPorRutina(array $rutinaIds): array
+    {
+        return DB::table('entrenamiento.rutina_series')->whereIn('rutina_id', $rutinaIds)->orderBy('numero_serie')->get()
+            ->groupBy('rutina_id')
+            ->map(fn ($series) => $series->map(function ($s): array {
+                $carga = $s->porcentaje_rm ?? $s->carga_fija ?? $s->rpe;
+
+                return ['repeticiones' => $s->repeticiones, 'carga' => $carga !== null ? (float) $carga : null];
+            })->values()->all())
+            ->filter(fn (array $detalle) => count(array_unique(array_map('json_encode', $detalle))) > 1)
+            ->all();
     }
 
     private function datosFilaRutina(array $fila): array
@@ -410,6 +483,7 @@ class EntrenamientoServicio
         $this->filtrarTexto($query, 'pl.nombre', $filtros['nombre'] ?? null);
         $this->filtrarTexto($query, 'mp.nombre', $filtros['membresia'] ?? null);
         $this->filtrarTexto($query, DB::raw("COALESCE(pl.genero, 'AMBOS')"), $filtros['genero'] ?? null);
+        $this->filtrarTexto($query, DB::raw("COALESCE(pl.sistema, 'Sin sistema')"), $filtros['sistema'] ?? null);
         $this->filtrarTexto($query, 'pl.estado', $filtros['estado'] ?? null);
 
         return $query->orderBy('mp.nombre')->orderBy('pl.genero')->orderByDesc('pl.id')
@@ -423,9 +497,9 @@ class EntrenamientoServicio
         }
         $datos = [
             'nombre' => trim($datos['nombre']), 'objetivo' => $datos['objetivo'] ?? null, 'observaciones' => $datos['observaciones'] ?? null,
-            'membresia_plan_id' => (int) $datos['membresia_plan_id'], 'genero' => $datos['genero'] ?: null,
+            'membresia_plan_id' => (int) $datos['membresia_plan_id'], 'genero' => $datos['genero'] ?? null ?: null,
             'estado' => $datos['estado'], 'es_modelo' => true, 'cliente_id' => null,
-        ] + ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]);
+        ] + (array_key_exists('sistema', $datos) ? ['sistema' => $datos['sistema']] : []) + ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]);
         if ($datos['estado'] === 'ACTIVO') {
             // Una sola rutina modelo activa por membresía y sexo: es la que ve el cliente en la app.
             $choca = DB::table('entrenamiento.planes')->where('es_modelo', true)->where('estado', 'ACTIVO')
@@ -454,15 +528,22 @@ class EntrenamientoServicio
         return DB::transaction(function () use ($modelo, $clienteId, $fechaInicio, $entrenadorId): object {
             $semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->max('semana'));
             $planId = $this->guardarRetornandoId('entrenamiento.planes', [
-                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => $modelo->nombre,
+                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => $modelo->nombre, 'sistema' => $modelo->sistema,
                 'objetivo' => $modelo->objetivo, 'observaciones' => $modelo->observaciones,
                 'fecha_inicio' => $fechaInicio,
                 'fecha_fin' => \Illuminate\Support\Carbon::parse($fechaInicio)->addWeeks($semanas)->subDay()->toDateString(),
                 'estado' => 'ACTIVO', 'es_modelo' => false, 'modelo_origen_id' => $modelo->id,
             ], null);
-            DB::statement('INSERT INTO entrenamiento.rutinas (plan_id, ejercicio_id, semana, dia, bloque, series, repeticiones, carga_objetivo, tipo_carga, descanso_segundos, orden, notas, created_at, updated_at)
-                SELECT ?, ejercicio_id, semana, dia, bloque, series, repeticiones, carga_objetivo, tipo_carga, descanso_segundos, orden, notas, now(), now()
-                FROM entrenamiento.rutinas WHERE plan_id = ? ORDER BY semana, dia, orden', [$planId, $modelo->id]);
+            $filas = DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->orderBy('semana')->orderBy('dia')->orderBy('orden')->get();
+            $detalles = $this->detalleSeriesPorRutina($filas->pluck('id')->all());
+            foreach ($filas as $fila) {
+                $datos = array_merge((array) $fila, ['plan_id' => $planId, 'created_at' => now(), 'updated_at' => now()]);
+                unset($datos['id']);
+                $rutinaId = DB::table('entrenamiento.rutinas')->insertGetId($datos);
+                if (isset($detalles[$fila->id])) {
+                    $this->insertarDetalleSeries($rutinaId, $datos, $detalles[$fila->id]);
+                }
+            }
 
             return $this->obtenerPlan($planId);
         });
@@ -671,6 +752,7 @@ class EntrenamientoServicio
             'entrenadores' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['seguridad.users.id', 'seguridad.users.name as nombre']),
             'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular', 'mide_rm']),
             'planes' => DB::table('entrenamiento.planes')->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
+            'sistemas' => config('entrenamiento.sistemas'),
             'listas_ejercicio' => [
                 'grupos' => config('entrenamiento.grupos_musculares'),
                 'equipamientos' => config('entrenamiento.equipamientos'),
@@ -780,9 +862,10 @@ class EntrenamientoServicio
         }
 
         $valores = is_array($valor) ? array_filter($valor) : [$valor];
+        $sql = $columna instanceof \Illuminate\Contracts\Database\Query\Expression ? $columna->getValue(DB::getQueryGrammar()) : $columna;
         is_array($valor)
             ? $query->whereIn($columna, $valores)
-            : $query->whereRaw("LOWER({$columna}) LIKE ?", ['%'.mb_strtolower($valor).'%']);
+            : $query->whereRaw("LOWER({$sql}) LIKE ?", ['%'.mb_strtolower($valor).'%']);
     }
 
     private function filtrarBooleano($query, string $columna, mixed $valor): void

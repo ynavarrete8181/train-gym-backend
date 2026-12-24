@@ -195,11 +195,17 @@ class UsuarioService
             ->all();
     }
 
+    /** Pertenecen al rol pero no se heredan: se conceden a cada persona en Accesos. */
+    public const PERMISOS_POR_PERSONA = ['ENTRENAMIENTO-PLANIFICACION'];
+
     public function sincronizarFuncionesDesdeRol(int $idUsuario, int $idRol): void
     {
+        $concedidos = DB::table('seguridad.cpu_userfunction')->where('id_users', $idUsuario)->where('activo', true)
+            ->whereIn('id_menu', self::PERMISOS_POR_PERSONA)->pluck('id_menu')->all();
         $funcionesRol = DB::table('seguridad.cpu_userrolefunction')
             ->where('id_userrole', $idRol)
             ->where('activo', true)
+            ->whereNotIn('id_menu', array_diff(self::PERMISOS_POR_PERSONA, $concedidos))
             ->orderBy('id_usermenu')
             ->orderBy('orden')
             ->get();
@@ -235,7 +241,12 @@ class UsuarioService
             ->where('activo', true)
             ->get();
 
-        $funcionesUnicas = $funciones->unique('id_menu')->values();
+        // Lo que ya tenía con este mismo rol se conserva aunque el rol haya cambiado después.
+        $propias = DB::table('seguridad.cpu_userfunction')
+            ->where('id_users', $idUsuario)->where('id_userrole', $idRol)->where('activo', true)
+            ->whereIn('id_menu', $codigosFunciones)->get();
+
+        $funcionesUnicas = $funciones->concat($propias)->unique('id_menu')->values();
 
         if ($funcionesUnicas->count() !== count(array_unique($codigosFunciones))) {
             throw ValidationException::withMessages([

@@ -24,12 +24,7 @@ class ValoracionDeportistaControlador extends Controller
             ) || in_array($rol, ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'ENTRENADOR'], true),
             403
         );
-        if ($rol === 'ENTRENADOR') {
-            abort_unless(DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
-                ->join('entrenamiento.entrenadores as e','e.id','=','a.entrenador_id')
-                ->where('a.deportista_id',$id)->where('e.usuario_id',$usuario->id)
-                ->where('a.estado','ACTIVO')->exists(),403);
-        }
+        app(\App\Services\Equipo\AlcanceEntrenadorServicio::class)->autorizar($usuario, $id);
     }
 
     public function listar(Request $request, int $id)

@@ -439,9 +439,11 @@ class RolPermisoService
             ->get();
 
         foreach ($usuarios as $idUsuario) {
+            $concedidos = DB::table('seguridad.cpu_userfunction')->where('id_users', $idUsuario)->where('activo', true)
+                ->whereIn('id_menu', UsuarioService::PERMISOS_POR_PERSONA)->pluck('id_menu')->all();
             DB::table('seguridad.cpu_userfunction')->where('id_users', $idUsuario)->delete();
 
-            foreach ($funciones as $funcion) {
+            foreach ($funciones->whereNotIn('id_menu', array_diff(UsuarioService::PERMISOS_POR_PERSONA, $concedidos)) as $funcion) {
                 $this->insertarFuncionUsuario((int) $idUsuario, $funcion);
             }
         }
@@ -500,7 +502,11 @@ class RolPermisoService
             return;
         }
 
-        $usuarios = DB::table('seguridad.users')->where('usr_tipo', $funcion->id_userrole)->pluck('id');
+        // Un permiso que se concede por persona solo se actualiza en quien ya lo tiene.
+        $usuarios = DB::table('seguridad.users')->where('usr_tipo', $funcion->id_userrole)
+            ->when(in_array($funcion->id_menu, UsuarioService::PERMISOS_POR_PERSONA, true), fn ($q) => $q->whereIn('id',
+                DB::table('seguridad.cpu_userfunction')->where('id_menu', $funcion->id_menu)->select('id_users')))
+            ->pluck('id');
 
         foreach ($usuarios as $idUsuario) {
             DB::table('seguridad.cpu_userfunction')->updateOrInsert(

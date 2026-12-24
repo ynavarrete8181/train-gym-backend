@@ -1,10 +1,17 @@
 <?php
 
 use App\Http\Controllers\Api\Entrenamiento\Web\EntrenamientoControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PlanificacionControlador;
 use App\Http\Controllers\Api\Entrenamiento\Web\PruebasRendimientoControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): void {
+    // Planificación: todos los deportistas y quién ejecuta el plan de cada uno.
+    Route::middleware(['base.permiso:ENTRENAMIENTO-PLANIFICACION'])->group(function (): void {
+        Route::get('planificacion/deportistas', [PlanificacionControlador::class, 'deportistas'])->name('entrenamiento.planificacion.deportistas');
+        Route::put('planificacion/deportistas/{id}/entrenador', [PlanificacionControlador::class, 'asignarEntrenador'])->whereNumber('id')->name('entrenamiento.planificacion.entrenador');
+    });
+
     Route::get('sesiones', [EntrenamientoControlador::class, 'sesiones'])
         ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
         ->name('entrenamiento.sesiones.index');

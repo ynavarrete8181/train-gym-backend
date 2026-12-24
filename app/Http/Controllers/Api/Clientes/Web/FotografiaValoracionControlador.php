@@ -17,12 +17,7 @@ class FotografiaValoracionControlador extends Controller
         $usuario = $request->user();
         $rol = DB::table('seguridad.cpu_userrole')->where('id_userrole', $usuario->usr_tipo)->value('role');
         abort_unless(in_array($rol, ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'ENTRENADOR'], true), 403);
-        if ($rol === 'ENTRENADOR') {
-            abort_unless(DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
-                ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'a.entrenador_id')
-                ->where('a.deportista_id', $deportistaId)->where('e.usuario_id', $usuario->id)
-                ->where('a.estado', 'ACTIVO')->exists(), 403);
-        }
+        app(\App\Services\Equipo\AlcanceEntrenadorServicio::class)->autorizar($usuario, $deportistaId);
     }
 
     public function index(Request $request, int $id)

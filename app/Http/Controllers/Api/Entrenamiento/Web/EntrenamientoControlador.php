@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\Entrenamiento\Web;
 
 use App\Http\Controllers\Controller;
+use App\Services\Entrenamiento\DuplicarPlanServicio;
 use App\Services\Entrenamiento\EntrenamientoServicio;
+use App\Services\Equipo\AlcanceEntrenadorServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +15,21 @@ use Illuminate\Validation\ValidationException;
 
 class EntrenamientoControlador extends Controller
 {
-    public function __construct(private readonly EntrenamientoServicio $entrenamiento) {}
+    public function __construct(private readonly EntrenamientoServicio $entrenamiento, private readonly AlcanceEntrenadorServicio $alcance) {}
+
+    /** Los planes personales solo los ve quien planifica y quien entrena a esa persona. */
+    private function limitar(): \Closure
+    {
+        return fn ($consulta, string $columna) => $this->alcance->limitar($consulta, request()->user(), $columna);
+    }
+
+    private function autorizarPlan(int $planId): void
+    {
+        $deportistaId = DB::table('entrenamiento.planes')->where('id', $planId)->value('cliente_id');
+        if ($deportistaId) {
+            $this->alcance->autorizar(request()->user(), (int) $deportistaId);
+        }
+    }
 
     public function ejercicios(Request $request)
     {
@@ -22,7 +38,7 @@ class EntrenamientoControlador extends Controller
 
     public function sesiones(Request $request)
     {
-        return $this->respuestaPaginada('Sesiones de entrenamiento consultadas.', $this->entrenamiento->listarSesiones($request->all()));
+        return $this->respuestaPaginada('Sesiones de entrenamiento consultadas.', $this->entrenamiento->listarSesiones($request->all(), $this->limitar()));
     }
 
     public function pizarra(Request $request)
@@ -32,6 +48,8 @@ class EntrenamientoControlador extends Controller
             'semana' => 'nullable|integer|min:1|max:52',
             'dia' => 'required|in:LUNES,MARTES,MIERCOLES,JUEVES,VIERNES,SABADO,DOMINGO',
         ]);
+
+        $this->autorizarPlan((int) $datos['plan_id']);
 
         return ApiResponse::exito('Pizarra de entrenamiento consultada.', $this->entrenamiento->obtenerPizarra((int) $datos['plan_id'], isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia']));
     }
@@ -134,7 +152,7 @@ class EntrenamientoControlador extends Controller
 
     public function planes(Request $request)
     {
-        return $this->respuestaPaginada('Planes consultados.', $this->entrenamiento->listarPlanes($request->all()));
+        return $this->respuestaPaginada('Planes consultados.', $this->entrenamiento->listarPlanes($request->all(), $this->limitar()));
     }
 
     public function guardarPlan(Request $request, ?int $id = null)
@@ -151,6 +169,8 @@ class EntrenamientoControlador extends Controller
             'observaciones' => 'nullable|string',
         ]);
 
+        $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+        $id && $this->autorizarPlan($id);
         // Una pretemporada siempre tiene fecha de fin: es lo que devuelve al deportista a su plan.
         if ($id && empty($datos['fecha_fin']) && DB::table('entrenamiento.planes')->where('id', $id)->value('es_pretemporada')) {
             throw ValidationException::withMessages(['fecha_fin' => 'La pretemporada necesita una fecha de fin.']);
@@ -162,11 +182,14 @@ class EntrenamientoControlador extends Controller
     /** Editor «Armar rutina»: todas las filas del plan o de la rutina modelo. */
     public function rutinaDelPlan(int $id)
     {
+        $this->autorizarPlan($id);
+
         return ApiResponse::exito('Rutina del plan consultada.', $this->entrenamiento->rutinaDelPlan($id));
     }
 
     public function guardarDiaRutina(Request $request, int $id)
     {
+        $this->autorizarPlan($id);
         $datos = $request->validate([
             'semana' => 'required|integer|min:1|max:52',
             'dia' => 'required|in:'.implode(',', EntrenamientoServicio::DIAS),
@@ -208,6 +231,7 @@ class EntrenamientoControlador extends Controller
 
     public function copiarRutina(Request $request, int $id)
     {
+        $this->autorizarPlan($id);
         $datos = $request->validate([
             'semana_origen' => 'required|integer|min:1|max:52',
             'dia_origen' => 'nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
@@ -240,7 +264,7 @@ class EntrenamientoControlador extends Controller
     {
         $datos = $request->validate([
             'nombre' => 'required|string|max:150',
-            'membresia_plan_id' => 'required|integer|exists:pgsql.membresias.planes,id',
+            'membresia_plan_id' => 'nullable|integer|exists:pgsql.membresias.planes,id',
             'genero' => 'nullable|in:FEMENINO,MASCULINO',
             'sistema' => ['sometimes', 'nullable', Rule::in(config('entrenamiento.sistemas'))],
             'objetivo' => 'nullable|string|max:1000',
@@ -260,7 +284,27 @@ class EntrenamientoControlador extends Controller
             'entrenador_id' => 'nullable|integer|exists:pgsql.seguridad.users,id',
         ]);
 
+        $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+
         return ApiResponse::exito('Rutina copiada al plan del cliente.', (array) $this->entrenamiento->asignarModelo($id, (int) $datos['cliente_id'], $datos['fecha_inicio'], $datos['entrenador_id'] ?? null), [], 201);
+    }
+
+    /** Copia completa de una rutina modelo, un plan personalizado o una pretemporada. */
+    public function duplicarPlan(Request $request, int $id, DuplicarPlanServicio $duplicador)
+    {
+        $this->autorizarPlan($id);
+        $datos = $request->validate([
+            'destino' => ['required', Rule::in(DuplicarPlanServicio::DESTINOS)],
+            'nombre' => 'required|string|max:150',
+            'fecha_inicio' => 'required|date_format:Y-m-d',
+            'cliente_id' => 'nullable|required_if:destino,PERSONAL,PRETEMPORADA|integer|exists:pgsql.clientes.deportistas,id',
+            'entrenador_id' => 'nullable|integer|exists:pgsql.seguridad.users,id',
+        ], ['cliente_id.required_if' => 'Elige para qué deportista es la copia.']);
+        if (in_array($datos['destino'], ['PERSONAL', 'PRETEMPORADA'], true)) {
+            $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+        }
+
+        return ApiResponse::exito('Rutina duplicada.', (array) $duplicador->duplicar($id, $datos), [], 201);
     }
 
     private function validarCargas(array $ejercicios): void
@@ -280,7 +324,7 @@ class EntrenamientoControlador extends Controller
 
     public function rutinas(Request $request)
     {
-        return $this->respuestaPaginada('Rutinas consultadas.', $this->entrenamiento->listarRutinas($request->all()));
+        return $this->respuestaPaginada('Rutinas consultadas.', $this->entrenamiento->listarRutinas($request->all(), $this->limitar()));
     }
 
     public function guardarRutina(Request $request, ?int $id = null)
@@ -299,6 +343,9 @@ class EntrenamientoControlador extends Controller
             'orden' => 'required|integer|min:1|max:500',
             'notas' => 'nullable|string',
         ]);
+
+        $this->autorizarPlan((int) $datos['plan_id']);
+        $id && $this->autorizarPlan((int) DB::table('entrenamiento.rutinas')->where('id', $id)->value('plan_id'));
 
         return ApiResponse::exito('Rutina guardada correctamente.', (array) $this->entrenamiento->guardarRutina($datos, $id), [], $id ? 200 : 201);
     }
@@ -362,8 +409,8 @@ class EntrenamientoControlador extends Controller
             'por_pagina' => $paginador->perPage(),
             'total' => $paginador->total(),
             'ultima_pagina' => $paginador->lastPage(),
-            'opciones_filtro' => $this->entrenamiento->opcionesFiltro(),
-            'catalogos' => $this->entrenamiento->catalogos(),
+            'opciones_filtro' => $this->entrenamiento->opcionesFiltro($this->limitar()),
+            'catalogos' => $this->entrenamiento->catalogos($this->limitar()),
         ]);
     }
 }

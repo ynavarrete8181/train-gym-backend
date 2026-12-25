@@ -13,9 +13,9 @@ class PretemporadaServicio
 {
     public function __construct(private readonly EntrenamientoServicio $entrenamiento) {}
 
-    public function crear(int $deportistaId, string $inicio, string $fin, ?int $modeloId, ?string $sistema): object
+    public function crear(int $deportistaId, string $inicio, string $fin, ?int $origenId, ?string $sistema, ?string $nombre = null): object
     {
-        return DB::transaction(function () use ($deportistaId, $inicio, $fin, $modeloId, $sistema): object {
+        return DB::transaction(function () use ($deportistaId, $inicio, $fin, $origenId, $sistema, $nombre): object {
             DB::table('clientes.deportistas')->where('id', $deportistaId)->lockForUpdate()->first();
             $choca = DB::table('entrenamiento.planes')->where('cliente_id', $deportistaId)
                 ->where('es_pretemporada', true)->where('estado', 'ACTIVO')
@@ -25,8 +25,10 @@ class PretemporadaServicio
             }
 
             $datos = ['fecha_fin' => $fin, 'es_pretemporada' => true];
-            if ($modeloId) {
-                return $this->entrenamiento->asignarModelo($modeloId, $deportistaId, $inicio, null, $datos, 'Pretemporada · ');
+            if ($origenId) {
+                $nombre ??= 'Pretemporada · '.DB::table('entrenamiento.planes')->where('id', $origenId)->value('nombre');
+
+                return $this->entrenamiento->copiarPlan($origenId, $datos + ['cliente_id' => $deportistaId, 'nombre' => $nombre, 'fecha_inicio' => $inicio]);
             }
 
             return $this->entrenamiento->guardarPlan($datos + [

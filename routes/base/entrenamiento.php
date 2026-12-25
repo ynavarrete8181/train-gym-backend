@@ -69,6 +69,7 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
     Route::middleware(['base.permiso:ENTRENAMIENTO-RUTINAS'])->group(function (): void {
         Route::put('planes/{id}/rutina/dia', [EntrenamientoControlador::class, 'guardarDiaRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.dia');
         Route::post('planes/{id}/rutina/copiar', [EntrenamientoControlador::class, 'copiarRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.copiar');
+        Route::post('planes/{id}/duplicar', [EntrenamientoControlador::class, 'duplicarPlan'])->whereNumber('id')->name('entrenamiento.planes.duplicar');
 
         // Rutinas modelo por membresía y sexo.
         Route::get('rutinas-modelo', [EntrenamientoControlador::class, 'modelos'])->name('entrenamiento.rutinas-modelo.index');

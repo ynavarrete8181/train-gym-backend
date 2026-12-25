@@ -40,7 +40,8 @@ class EntrenamientoServicio
         return $this->guardar('entrenamiento.ejercicios', $datos, $id);
     }
 
-    public function listarSesiones(array $filtros)
+    /** $limitar deja en los listados solo lo que el usuario puede ver (AlcanceEntrenadorServicio). */
+    public function listarSesiones(array $filtros, ?\Closure $limitar = null)
     {
         $query = DB::table('entrenamiento.sesiones as s')
             ->join('clientes.deportistas as d', 'd.id', '=', 's.cliente_id')
@@ -68,6 +69,7 @@ class EntrenamientoServicio
                     ->orWhereRaw('LOWER(COALESCE(plan.nombre, s.nombre)) LIKE ?', [$texto]);
             });
         }
+        $limitar && $limitar($query, 's.cliente_id');
         if (! empty($filtros['estado'])) {
             $query->whereIn('s.estado', (array) $filtros['estado']);
         }
@@ -241,7 +243,7 @@ class EntrenamientoServicio
         return ['estado' => 'DISPONIBLE', 'fecha' => $hoy, 'membresia' => $membresia->nombre, 'pizarra' => $datos['pizarra'], 'ejercicios' => $datos['ejercicios']->values()];
     }
 
-    public function listarPlanes(array $filtros)
+    public function listarPlanes(array $filtros, ?\Closure $limitar = null)
     {
         $query = DB::table('entrenamiento.planes')
             ->join('clientes.deportistas', 'entrenamiento.planes.cliente_id', '=', 'clientes.deportistas.id')
@@ -251,6 +253,7 @@ class EntrenamientoServicio
             ->select('entrenamiento.planes.*', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'clientes.deportistas.codigo_deportista', 'entrenadores.name as entrenador_nombre');
 
         $query->where('entrenamiento.planes.es_modelo', false);
+        $limitar && $limitar($query, 'entrenamiento.planes.cliente_id');
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
         }
@@ -527,22 +530,22 @@ class EntrenamientoServicio
     public function listarModelos(array $filtros)
     {
         $query = DB::table('entrenamiento.planes as pl')
-            ->join('membresias.planes as mp', 'mp.id', '=', 'pl.membresia_plan_id')
+            ->leftJoin('membresias.planes as mp', 'mp.id', '=', 'pl.membresia_plan_id')
             ->where('pl.es_modelo', true)
             ->select('pl.*', 'mp.nombre as membresia_plan_nombre',
                 DB::raw('(SELECT COALESCE(MAX(r.semana), 0) FROM entrenamiento.rutinas r WHERE r.plan_id = pl.id) as semanas'),
                 DB::raw('(SELECT COUNT(*) FROM entrenamiento.rutinas r WHERE r.plan_id = pl.id) as ejercicios'),
-                DB::raw('(SELECT COUNT(*) FROM entrenamiento.planes c WHERE c.modelo_origen_id = pl.id) as copias'));
+                DB::raw('(SELECT COUNT(*) FROM entrenamiento.planes c WHERE c.modelo_origen_id = pl.id AND NOT c.es_modelo) as copias'));
         $this->buscar($query, $filtros['busqueda'] ?? null, ['pl.nombre', 'mp.nombre', 'pl.objetivo']);
         $this->filtrarTexto($query, 'pl.nombre', $filtros['nombre'] ?? null);
-        $this->filtrarTexto($query, 'mp.nombre', $filtros['membresia'] ?? null);
+        $this->filtrarTexto($query, DB::raw("COALESCE(mp.nombre, 'Solo pizarra')"), $filtros['membresia'] ?? null);
         $this->filtrarTexto($query, DB::raw("COALESCE(pl.genero, 'AMBOS')"), $filtros['genero'] ?? null);
         $this->filtrarTexto($query, DB::raw("COALESCE(pl.sistema, 'Sin sistema')"), $filtros['sistema'] ?? null);
         $this->filtrarTexto($query, 'pl.estado', $filtros['estado'] ?? null);
 
         $hoy = now('America/Guayaquil')->toDateString();
 
-        return $query->orderBy('mp.nombre')->orderBy('pl.genero')->orderByDesc('pl.id')
+        return $query->orderByRaw('mp.nombre NULLS FIRST')->orderBy('pl.genero')->orderByDesc('pl.id')
             ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1)
             ->through(function (object $modelo) use ($hoy): object {
                 $modelo->semana_en_curso = (int) $modelo->semanas ? self::semanaDelGrupo($modelo->fecha_inicio, (int) $modelo->semanas, $hoy) : null;
@@ -558,11 +561,11 @@ class EntrenamientoServicio
         }
         $datos = [
             'nombre' => trim($datos['nombre']), 'objetivo' => $datos['objetivo'] ?? null, 'observaciones' => $datos['observaciones'] ?? null,
-            'membresia_plan_id' => (int) $datos['membresia_plan_id'], 'genero' => $datos['genero'] ?? null ?: null,
+            'membresia_plan_id' => ! empty($datos['membresia_plan_id']) ? (int) $datos['membresia_plan_id'] : null, 'genero' => $datos['genero'] ?? null ?: null,
             'estado' => $datos['estado'], 'es_modelo' => true, 'cliente_id' => null,
         ] + (array_key_exists('sistema', $datos) ? ['sistema' => $datos['sistema']] : [])
             + (! empty($datos['fecha_inicio']) ? ['fecha_inicio' => $datos['fecha_inicio']] : ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]));
-        if ($datos['estado'] === 'ACTIVO') {
+        if ($datos['estado'] === 'ACTIVO' && $datos['membresia_plan_id']) {
             // Una sola rutina modelo activa por membresía y sexo: es la que ve el cliente en la app.
             $choca = DB::table('entrenamiento.planes')->where('es_modelo', true)->where('estado', 'ACTIVO')
                 ->where('membresia_plan_id', $datos['membresia_plan_id'])
@@ -592,23 +595,43 @@ class EntrenamientoServicio
      * Copia una rutina modelo a un plan propio del cliente para personalizarla.
      * Desde ese momento el cliente ve su plan propio en vez del modelo.
      */
-    public function asignarModelo(int $modeloId, int $clienteId, string $fechaInicio, ?int $entrenadorId, array $cambios = [], string $prefijo = ''): object
+    public function asignarModelo(int $modeloId, int $clienteId, string $fechaInicio, ?int $entrenadorId): object
     {
-        $modelo = DB::table('entrenamiento.planes')->where('id', $modeloId)->where('es_modelo', true)->first();
+        $modelo = DB::table('entrenamiento.planes')->where('id', $modeloId)->where('es_modelo', true)->first(['nombre']);
         if (! $modelo) {
             throw new \Illuminate\Database\Eloquent\ModelNotFoundException('La rutina modelo no existe.');
         }
 
-        return DB::transaction(function () use ($modelo, $clienteId, $fechaInicio, $entrenadorId, $cambios, $prefijo): object {
-            $semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->max('semana'));
-            $planId = $this->guardarRetornandoId('entrenamiento.planes', $cambios + [
-                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => mb_substr($prefijo.$modelo->nombre, 0, 150), 'sistema' => $modelo->sistema,
-                'objetivo' => $modelo->objetivo, 'observaciones' => $modelo->observaciones,
-                'fecha_inicio' => $fechaInicio,
-                'fecha_fin' => \Illuminate\Support\Carbon::parse($fechaInicio)->addWeeks($semanas)->subDay()->toDateString(),
-                'estado' => 'ACTIVO', 'es_modelo' => false, 'modelo_origen_id' => $modelo->id,
+        return $this->copiarPlan($modeloId, ['cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => $modelo->nombre, 'fecha_inicio' => $fechaInicio]);
+    }
+
+    /** Último día de una rutina si empieza en esa fecha: cada semana son 7 días. */
+    public function finDeRutina(int $planId, string $inicio): string
+    {
+        $semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->max('semana'));
+
+        return \Illuminate\Support\Carbon::parse($inicio)->addWeeks($semanas)->subDay()->toDateString();
+    }
+
+    /**
+     * Crea un plan con todos los ejercicios, series y transferencias de otro. Por defecto es
+     * un plan propio activo; $datos lo completa o lo cambia (cliente, nombre, fechas, modelo…).
+     */
+    public function copiarPlan(int $origenId, array $datos): object
+    {
+        $origen = DB::table('entrenamiento.planes')->where('id', $origenId)->first();
+        abort_unless($origen, 404, 'La rutina no existe.');
+        // El objetivo y las observaciones de un plan personal hablan de esa persona: no pasan a otra ni a la pizarra.
+        $textos = $origen->es_modelo || (int) $origen->cliente_id === (int) ($datos['cliente_id'] ?? 0);
+
+        return DB::transaction(function () use ($origen, $datos, $textos): object {
+            $datos['nombre'] = mb_substr($datos['nombre'], 0, 150);
+            $planId = $this->guardarRetornandoId('entrenamiento.planes', $datos + [
+                'sistema' => $origen->sistema, 'objetivo' => $textos ? $origen->objetivo : null, 'observaciones' => $textos ? $origen->observaciones : null,
+                'fecha_fin' => $this->finDeRutina((int) $origen->id, $datos['fecha_inicio']),
+                'estado' => 'ACTIVO', 'es_modelo' => false, 'modelo_origen_id' => $origen->id,
             ], null);
-            $filas = DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->orderBy('semana')->orderBy('dia')->orderBy('orden')->get();
+            $filas = DB::table('entrenamiento.rutinas')->where('plan_id', $origen->id)->orderBy('semana')->orderBy('dia')->orderBy('orden')->get();
             $detalles = $this->detalleSeriesPorRutina($filas->pluck('id')->all());
             $transferencias = $this->transferenciasPorRutina($filas->pluck('id')->all());
             foreach ($filas as $fila) {
@@ -694,7 +717,7 @@ class EntrenamientoServicio
         return array_values(array_unique([...$propios, ...($modelo ? [(int) $modelo->id] : []), ...$pizarra]));
     }
 
-    public function listarRutinas(array $filtros)
+    public function listarRutinas(array $filtros, ?\Closure $limitar = null)
     {
         $query = DB::table('entrenamiento.rutinas')
             ->join('entrenamiento.planes', 'entrenamiento.rutinas.plan_id', '=', 'entrenamiento.planes.id')
@@ -705,6 +728,7 @@ class EntrenamientoServicio
             ->select('entrenamiento.rutinas.*', 'entrenamiento.planes.nombre as plan_nombre', DB::raw("COALESCE(pcli.nombre_completo, clientes.name, clientes.deportistas.codigo_deportista) as cliente_nombre"), 'entrenamiento.ejercicios.nombre as ejercicio_nombre');
 
         $query->where('entrenamiento.planes.es_modelo', false);
+        $limitar && $limitar($query, 'entrenamiento.planes.cliente_id');
         if (! empty($filtros['cliente_id'])) {
             $query->where('entrenamiento.planes.cliente_id', $filtros['cliente_id']);
         }
@@ -858,13 +882,13 @@ class EntrenamientoServicio
         return $datos;
     }
 
-    public function catalogos(): array
+    public function catalogos(?\Closure $limitar = null): array
     {
         return [
             'clientes' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->orderByRaw('COALESCE(pcli.nombre_completo, seguridad.users.name)')->get(['clientes.deportistas.id', 'clientes.deportistas.codigo_deportista', DB::raw('COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')]),
             'entrenadores' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->orderBy('seguridad.users.name')->get(['seguridad.users.id', 'seguridad.users.name as nombre']),
             'ejercicios' => DB::table('entrenamiento.ejercicios')->where('activo', true)->orderBy('nombre')->get(['id', 'nombre', 'grupo_muscular', 'mide_rm']),
-            'planes' => DB::table('entrenamiento.planes')->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
+            'planes' => $this->planesQueVe($limitar)->orderByDesc('created_at')->get(['id', 'nombre', 'cliente_id', 'estado']),
             'sistemas' => config('entrenamiento.sistemas'),
             'listas_ejercicio' => [
                 'grupos' => config('entrenamiento.grupos_musculares'),
@@ -875,7 +899,7 @@ class EntrenamientoServicio
         ];
     }
 
-    public function opcionesFiltro(): array
+    public function opcionesFiltro(?\Closure $limitar = null): array
     {
         return [
             'nombre' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
@@ -884,9 +908,17 @@ class EntrenamientoServicio
             'tipo' => DB::table('entrenamiento.ejercicios')->selectRaw("DISTINCT COALESCE(tipo_entrenamiento, 'Sin tipo') as tipo")->orderBy('tipo')->pluck('tipo')->values(),
             'cliente' => DB::table('clientes.deportistas')->leftJoin('seguridad.users', 'clientes.deportistas.usuario_id', '=', 'seguridad.users.id')->leftJoin('personas.personas as pcli', 'pcli.id', '=', 'clientes.deportistas.persona_id')->selectRaw('DISTINCT COALESCE(pcli.nombre_completo, seguridad.users.name, clientes.deportistas.codigo_deportista) as nombre')->orderBy('nombre')->pluck('nombre')->values(),
             'entrenador' => DB::table('entrenamiento.entrenadores')->join('seguridad.users', 'entrenamiento.entrenadores.usuario_id', '=', 'seguridad.users.id')->distinct()->orderBy('seguridad.users.name')->pluck('seguridad.users.name')->values(),
-            'plan' => DB::table('entrenamiento.planes')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
+            'plan' => $this->planesQueVe($limitar)->distinct()->orderBy('nombre')->pluck('nombre')->values(),
             'ejercicio' => DB::table('entrenamiento.ejercicios')->distinct()->orderBy('nombre')->pluck('nombre')->values(),
         ];
+    }
+
+    /** Las rutinas modelo son de todos; un plan propio, solo de quien lo entrena o planifica. */
+    private function planesQueVe(?\Closure $limitar): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('entrenamiento.planes')->when($limitar !== null, fn ($q) => $q->where(
+            fn ($q2) => $q2->where('es_modelo', true)->orWhere(function ($q3) use ($limitar): void { $limitar($q3->whereNotNull('cliente_id'), 'cliente_id'); })
+        ));
     }
 
     private function guardar(string $tabla, array $datos, ?int $id): object

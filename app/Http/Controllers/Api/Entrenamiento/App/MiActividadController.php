@@ -84,7 +84,8 @@ class MiActividadController extends Controller
         $totalSemanas = (int) DB::table('entrenamiento.rutinas as r')->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
             ->where('p.cliente_id', $id)->where('p.estado', 'ACTIVO')->max('r.semana');
         // Sin plan propio: las semanas de la rutina modelo que le toca.
-        $totalSemanas = $totalSemanas ?: (int) (app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->modeloParaCliente((int) $id)?->total_semanas ?? 0);
+        $totalSemanas = $totalSemanas ?: (int) (app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->modeloParaCliente((int) $id)?->total_semanas
+            ?? app(\App\Services\Entrenamiento\PizarraPublicadaServicio::class)->paraDeportista((int) $id)->max('total_semanas') ?? 0);
 
         return response()->json(['totalWeeks' => max(1, $totalSemanas), 'performance' => $performance]);
     }

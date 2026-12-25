@@ -36,8 +36,10 @@ class MiTrabajoEntrenadorControlador extends Controller
         $datos = $request->validate([
             'semana' => 'nullable|integer|min:1|max:52',
             'dia' => 'nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
+            'plan_id' => 'nullable|integer|min:0',
         ]);
-        $rutina = $rutinas->consultar($id, isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia'] ?? null);
+        $rutina = $rutinas->consultar($id, isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia'] ?? null,
+            isset($datos['plan_id']) ? (int) $datos['plan_id'] : null);
 
         return ApiResponse::exito($rutina['mensaje'] ?? 'Rutina del deportista consultada.', $rutina);
     }

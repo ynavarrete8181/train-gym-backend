@@ -2,18 +2,20 @@
 
 namespace App\Services\Entrenamiento;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
  * Rutina de un día de un deportista, con sus kilos calculados: su plan propio o, si no
- * tiene, la rutina modelo de su membresía. La misma para él (app) y para quien lo entrena.
+ * tiene, la rutina modelo de su membresía. También puede abrir las publicadas en la
+ * pizarra de su sede. La misma para él (app) y para quien lo entrena.
  */
 class RutinaDeportistaServicio
 {
-    public function __construct(private readonly EntrenamientoServicio $entrenamiento) {}
+    public function __construct(private readonly EntrenamientoServicio $entrenamiento, private readonly PizarraPublicadaServicio $pizarra) {}
 
-    public function consultar(int $deportistaId, ?int $semana = null, ?string $dia = null): array
+    public function consultar(int $deportistaId, ?int $semana = null, ?string $dia = null, ?int $planId = null): array
     {
         // Membresía vigente solo como dato informativo: el plan propio se ve aunque
         // hoy no tenga pase (la entrada al gimnasio la controla el pase/QR).
@@ -38,8 +40,15 @@ class RutinaDeportistaServicio
         $entrenamiento = $this->entrenamiento;
         // Sin plan propio, el cliente ve la rutina modelo de su membresía y su sexo.
         $modelo = $plan ? null : $entrenamiento->modeloParaCliente($deportistaId);
-        if (! $plan && ! $modelo) {
-            return $this->vacio('SIN_PLAN_ENTRENAMIENTO', 'Todavía no tienes un plan de entrenamiento activo configurado.');
+        // La suya primero; además, lo que quien planifica tiene en la pizarra de su sede.
+        $publicadas = $this->pizarra->paraDeportista($deportistaId);
+        $opciones = $this->opciones($plan ?? $modelo, $publicadas, $this->pizarra->escritaHoy($deportistaId));
+        $elegida = ($planId === null ? null : collect($opciones)->firstWhere('id', $planId)) ?? $opciones[0] ?? null;
+        if (! $elegida || $elegida['tipo'] === 'DEL_DIA') {
+            return ['opciones' => $opciones] + $this->vacio('SIN_PLAN_ENTRENAMIENTO', 'Todavía no tienes un plan de entrenamiento activo configurado.');
+        }
+        if ($elegida['tipo'] === 'PIZARRA') {
+            $modelo = $publicadas->firstWhere('id', $elegida['id']);
         }
 
         if ($modelo) {
@@ -122,6 +131,7 @@ class RutinaDeportistaServicio
 
         return [
             'estado' => 'DISPONIBLE',
+            'opciones' => $opciones,
             'membresia' => $membresia ? [
                 'id' => $membresia->id,
                 'nombre' => $membresia->membresia_nombre,
@@ -132,6 +142,7 @@ class RutinaDeportistaServicio
                 'nombre' => $plan->nombre,
                 'objetivo' => $plan->objetivo,
                 'es_modelo' => (bool) $modelo,
+                'en_pizarra' => $elegida['tipo'] === 'PIZARRA',
             ],
             'semana' => $semana,
             'dia' => $dia,
@@ -139,6 +150,17 @@ class RutinaDeportistaServicio
             'semana_en_curso' => min($totalSemanas, max(1, $semanaEnCurso)),
             'dias_con_rutina' => $diasConRutina,
             'ejercicios' => $ejercicios,
+        ];
+    }
+
+    /** Rutinas que puede abrir: la suya, la escrita a mano para hoy (id 0) y las publicadas en la pizarra. */
+    private function opciones(?object $propia, Collection $publicadas, ?string $escritaHoy): array
+    {
+        return [
+            ...($propia ? [['id' => (int) $propia->id, 'nombre' => $propia->nombre, 'tipo' => 'PROPIA']] : []),
+            ...($escritaHoy ? [['id' => 0, 'nombre' => $escritaHoy, 'tipo' => 'DEL_DIA']] : []),
+            ...$publicadas->reject(fn (object $p): bool => (int) $p->id === (int) ($propia->id ?? 0))
+                ->map(fn (object $p): array => ['id' => (int) $p->id, 'nombre' => $p->nombre, 'tipo' => 'PIZARRA'])->all(),
         ];
     }
 

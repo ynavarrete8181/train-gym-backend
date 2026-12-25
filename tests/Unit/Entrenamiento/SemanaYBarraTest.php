@@ -31,4 +31,14 @@ class SemanaYBarraTest extends TestCase
         $barra = app(Servicio::class)->armadoBarra(60.0);
         $this->assertSame([20.0, [['peso' => 20, 'cantidad' => 1]]], [$barra['barra_kg'], $barra['discos_por_lado']]);
     }
+
+    public function test_los_discos_en_libras_arman_la_carga_mas_cercana(): void
+    {
+        $barra = app(Servicio::class)->armadoBarra(65.0);
+        $this->assertSame([['peso' => 45, 'cantidad' => 1], ['peso' => 5, 'cantidad' => 1]], $barra['discos_por_lado_lb']);
+        $this->assertSame(65.4, $barra['carga_con_discos_lb']);
+
+        $solaBarra = app(Servicio::class)->armadoBarra(20.0);
+        $this->assertSame([[], [], 20.0], [$solaBarra['discos_por_lado'], $solaBarra['discos_por_lado_lb'], $solaBarra['carga_con_discos_lb']]);
+    }
 }

@@ -683,13 +683,15 @@ class EntrenamientoServicio
         return max(1, intdiv((int) \Illuminate\Support\Carbon::parse($inicio)->startOfDay()->diffInDays(\Illuminate\Support\Carbon::parse($hoy)->startOfDay()), 7) + 1);
     }
 
-    /** Planes cuyas rutinas puede ver y registrar el cliente en la app: los suyos y el modelo que le toca. */
+    /** Planes cuyas rutinas puede ver y registrar el cliente en la app: los suyos, el modelo que le toca y los de la pizarra. */
     public function planesVisiblesDelCliente(int $clienteId): array
     {
         $propios = DB::table('entrenamiento.planes')->where('cliente_id', $clienteId)->pluck('id')->map(fn ($id) => (int) $id)->all();
         $modelo = $this->modeloParaCliente($clienteId);
 
-        return $modelo ? [...$propios, (int) $modelo->id] : $propios;
+        $pizarra = app(PizarraPublicadaServicio::class)->paraDeportista($clienteId)->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        return array_values(array_unique([...$propios, ...($modelo ? [(int) $modelo->id] : []), ...$pizarra]));
     }
 
     public function listarRutinas(array $filtros)
@@ -1096,25 +1098,41 @@ class EntrenamientoServicio
                     'carga_libras' => $lb,
                     'rm_usado' => $rm,
                     'rm_origen' => $rm !== null ? $origen : null,
-                ] + ($conBarra ? $this->armadoBarra($cargable) : ['barra_kg' => null, 'discos_por_lado' => []]),
+                ] + ($conBarra ? $this->armadoBarra($cargable) : ['barra_kg' => null, 'discos_por_lado' => [], 'discos_por_lado_lb' => [], 'carga_con_discos_lb' => null]),
             ];
         })->values()->all();
     }
 
-    /** Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga. */
+    /**
+     * Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga.
+     * En el gimnasio hay discos en kg y en libras: con los de libras se arma lo más cercano.
+     */
     public function armadoBarra(?float $kg, float $barra = self::BARRA_KG): array
     {
         $porLado = $kg !== null ? max(0, ($kg - $barra) / 2) : 0;
+        $porLadoLb = round($porLado * self::KG_A_LB / 2.5) * 2.5;
+
+        return [
+            'barra_kg' => $barra,
+            'discos_por_lado' => self::discos($porLado, [25, 20, 15, 10, 5, 2.5, 1.25]),
+            'discos_por_lado_lb' => self::discos($porLadoLb, [45, 35, 25, 10, 5, 2.5]),
+            'carga_con_discos_lb' => $kg !== null ? round($barra + 2 * $porLadoLb / self::KG_A_LB, 1) : null,
+        ];
+    }
+
+    /** Discos de un lado, de mayor a menor, para sumar un peso. */
+    private static function discos(float $peso, array $denominaciones): array
+    {
         $discos = [];
-        foreach ([25, 20, 15, 10, 5, 2.5, 1.25] as $peso) {
-            $cantidad = (int) floor(($porLado + 0.0001) / $peso);
+        foreach ($denominaciones as $disco) {
+            $cantidad = (int) floor(($peso + 0.0001) / $disco);
             if ($cantidad > 0) {
-                $discos[] = ['peso' => $peso, 'cantidad' => $cantidad];
-                $porLado -= $cantidad * $peso;
+                $discos[] = ['peso' => $disco, 'cantidad' => $cantidad];
+                $peso -= $cantidad * $disco;
             }
         }
 
-        return ['barra_kg' => $barra, 'discos_por_lado' => $discos];
+        return $discos;
     }
 
     /** Marcas actuales (último RM por ejercicio, misma regla que la pizarra), más reciente primero. */

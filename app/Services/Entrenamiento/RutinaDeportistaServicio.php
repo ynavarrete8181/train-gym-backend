@@ -49,8 +49,7 @@ class RutinaDeportistaServicio
         } else {
             $totalSemanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $plan->id)->max('semana'));
             // Sin semana elegida, se abre la semana en curso según el inicio del plan.
-            $semanaEnCurso = intdiv((int) \Illuminate\Support\Carbon::parse($plan->fecha_inicio)->startOfDay()
-                ->diffInDays(now('America/Guayaquil')->startOfDay()), 7) + 1;
+            $semanaEnCurso = EntrenamientoServicio::semanaDelPlan($plan->fecha_inicio, now('America/Guayaquil')->toDateString());
         }
         $semana = (int) ($semana ?? min($totalSemanas, max(1, $semanaEnCurso)));
         $dia = $dia ?? mb_strtoupper(now('America/Guayaquil')->locale('es')->isoFormat('dddd'));
@@ -79,7 +78,7 @@ class RutinaDeportistaServicio
                 $rm = $ultimosRm->get($r->ejercicio_id);
                 $porcentaje = $r->tipo_carga === 'PORCENTAJE_RM' ? (float) $r->carga_objetivo : null;
                 // Misma regla que la pizarra y el RM temporal (series detalladas o armadas desde la rutina).
-                $seriesPlanificadas = $entrenamiento->seriesParaApp($r, $rm ? (float) $rm->rm_estimado : null, $rm ? 'ultimo_rm_usuario' : null);
+                $seriesPlanificadas = $entrenamiento->seriesParaApp($r, $rm ? (float) $rm->rm_estimado : null, $rm ? EvolucionRmServicio::origen($rm) : null);
                 $transferencias = DB::table('entrenamiento.rutina_transferencias as t')
                     ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
                     ->where('t.rutina_id', $r->id)->orderBy('t.orden')

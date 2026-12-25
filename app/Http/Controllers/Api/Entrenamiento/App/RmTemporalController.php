@@ -4,35 +4,46 @@ namespace App\Http\Controllers\Api\Entrenamiento\App;
 
 use App\Http\Controllers\Controller;
 use App\Services\Entrenamiento\EntrenamientoServicio;
+use App\Services\Entrenamiento\EvolucionRmServicio;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Simulación de cargas con un RM estimado por el propio deportista.
- * No persiste nada: el RM temporal solo recalcula la prescripción para la
- * pantalla actual. El RM oficial se sigue registrando desde administración.
+ * Cargas con un RM puesto por el propio deportista. Si todavía no tiene uno de su
+ * entrenador se guarda, para no pedírselo en cada sesión; si ya lo tiene, solo
+ * recalcula la pantalla actual. El RM del entrenador siempre manda.
  */
 class RmTemporalController extends Controller
 {
+    public function __construct(private readonly EvolucionRmServicio $evolucion) {}
+
     public function calcular(Request $request): JsonResponse
     {
         $datos = $request->validate([
             'plan_id' => 'required|integer',
             'plan_ejercicio_id' => 'required|integer',
             'rm_estimado' => 'required|numeric|min:1|max:2000',
+            // Con repeticiones, «rm_estimado» es el peso que levanta y el RM se calcula aquí.
+            'repeticiones' => 'nullable|integer|min:1|max:10',
             'semana' => 'nullable|integer|min:1|max:52',
             'dia' => 'nullable|string|max:20',
             'fecha_ejecucion' => 'nullable|date',
         ]);
 
         $rutina = $this->rutinaPropia($request, (int) $datos['plan_id'], (int) $datos['plan_ejercicio_id']);
-        $rm = round((float) $datos['rm_estimado'], 2);
+        $repeticiones = (int) ($datos['repeticiones'] ?? 1);
+        $rm = round((float) EntrenamientoServicio::calcularRm([
+            'tipo_registro' => $repeticiones > 1 ? 'ESTIMADO' : 'DIRECTO', 'peso' => $datos['rm_estimado'], 'repeticiones' => $repeticiones,
+        ])['rm_estimado'], 2);
+
+        $guardado = $this->evolucion->guardarPropio((int) $rutina->cliente_id, (int) $rutina->ejercicio_id, $rm);
 
         return response()->json([
             'message' => 'Cargas calculadas con el RM estimado.',
+            'guardado' => $guardado,
             'rm_estimado_temporal' => $rm,
-            'series' => $this->series($rutina, $rm, 'rm_temporal_app'),
+            'series' => $this->series($rutina, $rm, $guardado ? 'rm_deportista' : 'rm_temporal_app'),
         ]);
     }
 
@@ -46,6 +57,7 @@ class RmTemporalController extends Controller
         ]);
 
         $rutina = $this->rutinaPropia($request, (int) $datos['plan_id'], (int) $datos['plan_ejercicio_id']);
+        $this->evolucion->quitarPropio((int) $rutina->cliente_id, (int) $rutina->ejercicio_id);
         // Misma regla de "último RM" que la pizarra del entrenador y Mi rutina.
         $rm = app(EntrenamientoServicio::class)->ultimosRmPorEjercicio((int) $rutina->cliente_id)->get($rutina->ejercicio_id)?->rm_estimado;
 

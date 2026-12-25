@@ -29,11 +29,11 @@ class EntrenamientoControlador extends Controller
     {
         $datos = $request->validate([
             'plan_id' => 'required|integer|exists:pgsql.entrenamiento.planes,id',
-            'semana' => 'required|integer|min:1|max:52',
+            'semana' => 'nullable|integer|min:1|max:52',
             'dia' => 'required|in:LUNES,MARTES,MIERCOLES,JUEVES,VIERNES,SABADO,DOMINGO',
         ]);
 
-        return ApiResponse::exito('Pizarra de entrenamiento consultada.', $this->entrenamiento->obtenerPizarra((int) $datos['plan_id'], (int) $datos['semana'], $datos['dia']));
+        return ApiResponse::exito('Pizarra de entrenamiento consultada.', $this->entrenamiento->obtenerPizarra((int) $datos['plan_id'], isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia']));
     }
 
     public function pizarraGeneral(Request $request)
@@ -184,7 +184,23 @@ class EntrenamientoControlador extends Controller
             'ejercicios.*.series_detalle.*' => 'array',
             'ejercicios.*.series_detalle.*.repeticiones' => 'nullable|string|max:50',
             'ejercicios.*.series_detalle.*.carga' => 'nullable|numeric|min:0|max:1000',
+            'ejercicios.*.transferencias' => 'sometimes|array|max:5',
+            'ejercicios.*.transferencias.*.ejercicio_id' => 'required|integer|exists:pgsql.entrenamiento.ejercicios,id',
+            'ejercicios.*.transferencias.*.modo_aplicacion' => 'nullable|in:DESPUES_DE_SERIE,AL_TERMINAR',
+            'ejercicios.*.transferencias.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.transferencias.*.tiempo_segundos' => 'nullable|integer|min:1|max:3600',
+            'ejercicios.*.transferencias.*.distancia_metros' => 'nullable|numeric|gt:0|max:10000',
+            'ejercicios.*.transferencias.*.observaciones' => 'nullable|string|max:500',
         ]);
+        foreach ($datos['ejercicios'] as $i => $fila) {
+            $transferencias = collect($fila['transferencias'] ?? []);
+            if ($transferencias->pluck('ejercicio_id')->duplicates()->isNotEmpty()) {
+                throw ValidationException::withMessages(["ejercicios.$i.transferencias" => 'Fila '.($i + 1).': no repitas el mismo ejercicio de transferencia.']);
+            }
+            if ($transferencias->contains(fn ($t) => blank($t['repeticiones'] ?? null) && blank($t['tiempo_segundos'] ?? null) && blank($t['distancia_metros'] ?? null))) {
+                throw ValidationException::withMessages(["ejercicios.$i.transferencias" => 'Fila '.($i + 1).': indica cuántas repeticiones, segundos o metros lleva la transferencia.']);
+            }
+        }
         $this->validarCargas($datos['ejercicios']);
 
         return ApiResponse::exito('Día guardado.', $this->entrenamiento->guardarDiaRutina($id, (int) $datos['semana'], $datos['dia'], $datos['ejercicios']));
@@ -230,6 +246,7 @@ class EntrenamientoControlador extends Controller
             'objetivo' => 'nullable|string|max:1000',
             'observaciones' => 'nullable|string|max:1000',
             'estado' => 'required|in:BORRADOR,ACTIVO,PAUSADO',
+            'fecha_inicio' => 'nullable|date_format:Y-m-d',
         ]);
 
         return ApiResponse::exito('Rutina modelo guardada.', (array) $this->entrenamiento->guardarModelo($datos, $id), [], $id ? 200 : 201);

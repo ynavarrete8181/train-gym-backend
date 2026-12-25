@@ -76,7 +76,8 @@ class EntrenamientoServicio
             ->paginate($filtros['per_page'] ?? 10, ['*'], 'page', $filtros['page'] ?? 1);
     }
 
-    public function obtenerPizarra(int $planId, int $semana, string $dia): array
+    /** Sin semana, la que va en curso (la TV la sigue sola). */
+    public function obtenerPizarra(int $planId, ?int $semana, string $dia): array
     {
         // También sirve para una rutina modelo (sin cliente): se muestra la prescripción
         // (% del RM, RPE…) sin convertir a kilos, porque cada persona tiene su propio RM.
@@ -86,10 +87,14 @@ class EntrenamientoServicio
             ->leftJoin('personas.personas as pu', 'pu.id', '=', 'd.persona_id')
             ->leftJoin('membresias.planes as mp', 'mp.id', '=', 'p.membresia_plan_id')
             ->where('p.id', $planId)
-            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', 'p.es_modelo', 'p.genero', 'mp.nombre as membresia_plan_nombre',
+            ->first(['p.id', 'p.nombre', 'p.objetivo', 'p.estado', 'p.cliente_id', 'p.es_modelo', 'p.genero', 'p.fecha_inicio', 'mp.nombre as membresia_plan_nombre',
                 DB::raw('COALESCE(pu.nombre_completo, u.name, d.codigo_deportista) as deportista_nombre'), 'd.codigo_deportista']);
         abort_unless($plan, 404, 'Plan no encontrado.');
         $plan->semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $planId)->max('semana'));
+        $plan->semana_en_curso = $plan->es_modelo
+            ? self::semanaDelGrupo($plan->fecha_inicio, $plan->semanas, now('America/Guayaquil')->toDateString())
+            : min($plan->semanas, self::semanaDelPlan($plan->fecha_inicio, now('America/Guayaquil')->toDateString()));
+        $semana ??= $plan->semana_en_curso;
 
         $ultimosRm = $plan->cliente_id ? null : collect();
         $rutinas = DB::table('entrenamiento.rutinas as r')
@@ -101,11 +106,14 @@ class EntrenamientoServicio
                 $ultimosRm ??= $this->ultimosRmPorEjercicio((int) $plan->cliente_id);
                 $rmFila = $ultimosRm->get($rutina->ejercicio_id);
                 $rm = $rmFila ? (float) $rmFila->rm_estimado : null;
+                $conBarra = self::esConBarra($rutina->equipamiento);
                 $series = $this->filasSeries($rutina)
-                    ->map(function ($serie) use ($rm): array {
-                        $kg = $this->cargaSerie($serie, $rm);
+                    ->map(function ($serie) use ($rm, $conBarra): array {
+                        // Los mismos kilos que ve el deportista: lo que se puede armar con la barra y los discos.
+                        $kg = self::cargaArmable($this->cargaSerie($serie, $rm), $conBarra, $serie->tipo_carga);
 
-                        return array_merge((array) $serie, ['carga_kg' => $kg, 'carga_lb' => $kg !== null ? round($kg * self::KG_A_LB, 2) : null]);
+                        return array_merge((array) $serie, ['carga_kg' => $kg, 'carga_lb' => $kg !== null ? round($kg * self::KG_A_LB, 2) : null,
+                            'discos_por_lado' => $conBarra && $kg !== null ? $this->armadoBarra($kg)['discos_por_lado'] : []]);
                     })->values();
                 $transferencias = DB::table('entrenamiento.rutina_transferencias as t')
                     ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
@@ -261,6 +269,9 @@ class EntrenamientoServicio
         return $this->obtenerPlan($this->guardarRetornandoId('entrenamiento.planes', $datos, $id));
     }
 
+    /** Barra olímpica del gimnasio, incluida siempre en la carga. */
+    private const BARRA_KG = 20.0;
+
     public const DIAS = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'];
 
     /**
@@ -277,7 +288,11 @@ class EntrenamientoServicio
             ->get(['r.id', 'r.semana', 'r.dia', 'r.bloque', 'r.orden', 'r.ejercicio_id', 'e.nombre as ejercicio_nombre', 'e.grupo_muscular',
                 'r.series', 'r.repeticiones', 'r.tipo_carga', 'r.carga_objetivo', 'r.descanso_segundos', 'r.notas']);
         $detalles = $this->detalleSeriesPorRutina($filas->pluck('id')->all());
-        $filas->each(fn ($fila) => $fila->series_detalle = $detalles[$fila->id] ?? null);
+        $transferencias = $this->transferenciasPorRutina($filas->pluck('id')->all());
+        $filas->each(function ($fila) use ($detalles, $transferencias): void {
+            $fila->series_detalle = $detalles[$fila->id] ?? null;
+            $fila->transferencias = $transferencias[$fila->id] ?? [];
+        });
 
         return ['plan' => $plan, 'semanas' => max(1, (int) $filas->max('semana')), 'rutinas' => $filas->values()];
     }
@@ -314,6 +329,9 @@ class EntrenamientoServicio
                 if ($detalle) {
                     $this->insertarDetalleSeries($id, $datos, $detalle);
                 }
+                if (array_key_exists('transferencias', $fila)) {
+                    $this->guardarTransferencias($id, $datos['series'], $fila['transferencias'] ?? []);
+                }
             }
             $quitar = $actuales->keys()->diff($conservar)->values();
             if ($quitar->isNotEmpty()) {
@@ -344,8 +362,9 @@ class EntrenamientoServicio
         }
 
         $detalles = $this->detalleSeriesPorRutina($origen->pluck('id')->all());
+        $transferencias = $this->transferenciasPorRutina($origen->pluck('id')->all());
 
-        DB::transaction(function () use ($planId, $semanaOrigen, $diaOrigen, $destinos, $incremento, $origen, $detalles): void {
+        DB::transaction(function () use ($planId, $semanaOrigen, $diaOrigen, $destinos, $incremento, $origen, $detalles, $transferencias): void {
             foreach ($destinos as $destino) {
                 $semana = (int) $destino['semana'];
                 $porcentaje = $incremento * ($semana - $semanaOrigen);
@@ -358,6 +377,7 @@ class EntrenamientoServicio
                     $filas = ($diaOrigen ? $origen : $origen->where('dia', $dia))->values()
                         ->map(fn ($r) => array_merge((array) $r, [
                             'id' => null,
+                            'transferencias' => $transferencias[$r->id] ?? [],
                             'carga_objetivo' => self::cargaConIncremento($r->tipo_carga, $r->carga_objetivo, $porcentaje),
                             'series_detalle' => isset($detalles[$r->id]) ? array_map(fn (array $s): array => [
                                 'repeticiones' => $s['repeticiones'],
@@ -442,6 +462,40 @@ class EntrenamientoServicio
             ->all();
     }
 
+    /** Transferencias de cada fila (sentadilla → 6 saltos al cajón), como las usa «Armar rutina». */
+    private function transferenciasPorRutina(array $rutinaIds): array
+    {
+        return DB::table('entrenamiento.rutina_transferencias as t')
+            ->join('entrenamiento.ejercicios as e', 'e.id', '=', 't.ejercicio_id')
+            ->leftJoin('entrenamiento.rutina_transferencia_series as s', fn ($j) => $j->on('s.transferencia_id', '=', 't.id')->where('s.numero_serie', 1))
+            ->whereIn('t.rutina_id', $rutinaIds)->orderBy('t.orden')
+            ->get(['t.rutina_id', 't.ejercicio_id', 'e.nombre', 't.modo_aplicacion', 't.observaciones', 's.repeticiones', 's.tiempo_segundos', 's.distancia_metros'])
+            ->groupBy('rutina_id')
+            ->map(fn ($lista) => $lista->map(fn (object $t): array => [
+                'ejercicio_id' => (int) $t->ejercicio_id, 'nombre' => $t->nombre, 'modo_aplicacion' => $t->modo_aplicacion, 'observaciones' => $t->observaciones,
+                'repeticiones' => $t->repeticiones, 'tiempo_segundos' => $t->tiempo_segundos,
+                'distancia_metros' => $t->distancia_metros !== null ? (float) $t->distancia_metros : null,
+            ])->values()->all())->all();
+    }
+
+    /** Reemplaza las transferencias de una fila: una vez por serie principal, o una sola vez al terminar. */
+    private function guardarTransferencias(int $rutinaId, int $series, array $transferencias): void
+    {
+        DB::table('entrenamiento.rutina_transferencias')->where('rutina_id', $rutinaId)->delete();
+        foreach (array_values($transferencias) as $i => $t) {
+            $modo = $t['modo_aplicacion'] ?? 'DESPUES_DE_SERIE';
+            $id = DB::table('entrenamiento.rutina_transferencias')->insertGetId([
+                'rutina_id' => $rutinaId, 'ejercicio_id' => (int) $t['ejercicio_id'], 'orden' => $i + 1, 'modo_aplicacion' => $modo,
+                'observaciones' => $t['observaciones'] ?? null, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('entrenamiento.rutina_transferencia_series')->insert(array_map(fn (int $n): array => [
+                'transferencia_id' => $id, 'numero_serie' => $n, 'repeticiones' => $t['repeticiones'] ?? null,
+                'tiempo_segundos' => $t['tiempo_segundos'] ?? null, 'distancia_metros' => $t['distancia_metros'] ?? null,
+                'created_at' => now(), 'updated_at' => now(),
+            ], range(1, $modo === 'DESPUES_DE_SERIE' ? $series : 1)));
+        }
+    }
+
     private function datosFilaRutina(array $fila): array
     {
         $tipo = $fila['tipo_carga'] ?? 'LIBRE';
@@ -486,8 +540,15 @@ class EntrenamientoServicio
         $this->filtrarTexto($query, DB::raw("COALESCE(pl.sistema, 'Sin sistema')"), $filtros['sistema'] ?? null);
         $this->filtrarTexto($query, 'pl.estado', $filtros['estado'] ?? null);
 
+        $hoy = now('America/Guayaquil')->toDateString();
+
         return $query->orderBy('mp.nombre')->orderBy('pl.genero')->orderByDesc('pl.id')
-            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1);
+            ->paginate($filtros['per_page'] ?? 5, ['*'], 'page', $filtros['page'] ?? 1)
+            ->through(function (object $modelo) use ($hoy): object {
+                $modelo->semana_en_curso = (int) $modelo->semanas ? self::semanaDelGrupo($modelo->fecha_inicio, (int) $modelo->semanas, $hoy) : null;
+
+                return $modelo;
+            });
     }
 
     public function guardarModelo(array $datos, ?int $id = null): object
@@ -499,7 +560,8 @@ class EntrenamientoServicio
             'nombre' => trim($datos['nombre']), 'objetivo' => $datos['objetivo'] ?? null, 'observaciones' => $datos['observaciones'] ?? null,
             'membresia_plan_id' => (int) $datos['membresia_plan_id'], 'genero' => $datos['genero'] ?? null ?: null,
             'estado' => $datos['estado'], 'es_modelo' => true, 'cliente_id' => null,
-        ] + (array_key_exists('sistema', $datos) ? ['sistema' => $datos['sistema']] : []) + ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]);
+        ] + (array_key_exists('sistema', $datos) ? ['sistema' => $datos['sistema']] : [])
+            + (! empty($datos['fecha_inicio']) ? ['fecha_inicio' => $datos['fecha_inicio']] : ($id ? [] : ['fecha_inicio' => now('America/Guayaquil')->toDateString()]));
         if ($datos['estado'] === 'ACTIVO') {
             // Una sola rutina modelo activa por membresía y sexo: es la que ve el cliente en la app.
             $choca = DB::table('entrenamiento.planes')->where('es_modelo', true)->where('estado', 'ACTIVO')
@@ -548,6 +610,7 @@ class EntrenamientoServicio
             ], null);
             $filas = DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->orderBy('semana')->orderBy('dia')->orderBy('orden')->get();
             $detalles = $this->detalleSeriesPorRutina($filas->pluck('id')->all());
+            $transferencias = $this->transferenciasPorRutina($filas->pluck('id')->all());
             foreach ($filas as $fila) {
                 $datos = array_merge((array) $fila, ['plan_id' => $planId, 'created_at' => now(), 'updated_at' => now()]);
                 unset($datos['id']);
@@ -555,6 +618,7 @@ class EntrenamientoServicio
                 if (isset($detalles[$fila->id])) {
                     $this->insertarDetalleSeries($rutinaId, $datos, $detalles[$fila->id]);
                 }
+                $this->guardarTransferencias($rutinaId, (int) $fila->series, $transferencias[$fila->id] ?? []);
             }
 
             return $this->obtenerPlan($planId);
@@ -563,8 +627,8 @@ class EntrenamientoServicio
 
     /**
      * Rutina modelo que le toca a un cliente sin plan propio: la activa de la membresía
-     * vigente hoy y de su sexo (si no hay una para su sexo, la de «ambos»). La semana
-     * corre desde el inicio de la membresía y vuelve a empezar al terminar el modelo.
+     * vigente hoy y de su sexo (si no hay una para su sexo, la de «ambos»). La semana es
+     * la misma para todo el grupo y para la pizarra, sin importar cuándo se inscribió.
      */
     public function modeloParaCliente(int $clienteId): ?object
     {
@@ -574,7 +638,7 @@ class EntrenamientoServicio
             ->where('m.deportista_id', $clienteId)->where('m.estado', 'ACTIVA')
             ->whereDate('m.fecha_inicio', '<=', $hoy)->whereDate('m.fecha_fin', '>=', $hoy)
             ->orderByRaw("CASE WHEN p.tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")->orderByDesc('m.fecha_inicio')
-            ->first(['m.plan_id', 'm.fecha_inicio']);
+            ->first(['m.plan_id']);
         if (! $membresia) {
             return null;
         }
@@ -594,12 +658,29 @@ class EntrenamientoServicio
         if ($semanas < 1) {
             return null;
         }
-        $transcurridas = intdiv((int) \Illuminate\Support\Carbon::parse($membresia->fecha_inicio)->startOfDay()->diffInDays(now('America/Guayaquil')->startOfDay()), 7);
         $modelo->total_semanas = $semanas;
-        $modelo->semana_en_curso = ($transcurridas % $semanas) + 1;
+        $modelo->semana_en_curso = self::semanaDelGrupo($modelo->fecha_inicio, $semanas, $hoy);
         $modelo->es_modelo = true;
 
         return $modelo;
+    }
+
+    /**
+     * Semana en que va un grupo: cambia cada lunes desde la semana en que empezó la rutina
+     * y vuelve a la 1 al terminar. Antes de empezar se muestra la primera.
+     */
+    public static function semanaDelGrupo(string $inicio, int $semanas, string $hoy): int
+    {
+        $lunes = fn (string $fecha) => \Illuminate\Support\Carbon::parse($fecha)->startOfWeek(\Illuminate\Support\Carbon::MONDAY);
+        $transcurridas = intdiv((int) round($lunes($inicio)->diffInDays($lunes($hoy))), 7);
+
+        return $transcurridas < 1 ? 1 : ($transcurridas % max(1, $semanas)) + 1;
+    }
+
+    /** Semana de un plan propio: corre de 7 en 7 días desde su fecha de inicio. */
+    public static function semanaDelPlan(string $inicio, string $hoy): int
+    {
+        return max(1, intdiv((int) \Illuminate\Support\Carbon::parse($inicio)->startOfDay()->diffInDays(\Illuminate\Support\Carbon::parse($hoy)->startOfDay()), 7) + 1);
     }
 
     /** Planes cuyas rutinas puede ver y registrar el cliente en la app: los suyos y el modelo que le toca. */
@@ -712,15 +793,10 @@ class EntrenamientoServicio
      */
     public function ultimosRmPorCliente(int $clienteId): array
     {
-        $registros = DB::table('entrenamiento.rm_registros as r1')
-            ->join('entrenamiento.ejercicios', 'r1.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
-            ->select('r1.ejercicio_id', 'entrenamiento.ejercicios.nombre as ejercicio_nombre', 'r1.peso', 'r1.rm_estimado', 'r1.fecha_registro')
-            ->where('r1.cliente_id', $clienteId)
-            ->orderBy('r1.id') // con dos del mismo día queda el último registrado
-            ->whereRaw('r1.fecha_registro = (select max(r2.fecha_registro) from entrenamiento.rm_registros r2 where r2.cliente_id = r1.cliente_id and r2.ejercicio_id = r1.ejercicio_id)')
-            ->get();
+        $ultimos = $this->ultimosRmPorEjercicio($clienteId);
+        $nombres = DB::table('entrenamiento.ejercicios')->whereIn('id', $ultimos->keys())->pluck('nombre', 'id');
 
-        return $registros->keyBy('ejercicio_id')->toArray();
+        return $ultimos->each(fn (object $rm) => $rm->ejercicio_nombre = $nombres->get($rm->ejercicio_id))->toArray();
     }
 
     public function listarProgreso(array $filtros)
@@ -924,14 +1000,16 @@ class EntrenamientoServicio
 
     /**
      * Último RM del cliente por ejercicio: el de fecha más reciente y, si hay
-     * empate, el último registrado. Lo usan la pizarra (web) y Mi rutina (app).
+     * empate, el último registrado. El que pone el propio deportista solo vale
+     * mientras el entrenador no haya registrado uno. Lo usan la pizarra (web) y Mi rutina (app).
      */
     public function ultimosRmPorEjercicio(int $clienteId): \Illuminate\Support\Collection
     {
         return DB::table('entrenamiento.rm_registros')
             ->where('cliente_id', $clienteId)
-            ->orderBy('ejercicio_id')->orderByDesc('fecha_registro')->orderByDesc('id')
-            ->get(['ejercicio_id', 'rm_estimado', 'fecha_registro'])
+            ->orderBy('ejercicio_id')->orderByRaw("CASE WHEN tipo_registro = 'DEPORTISTA' THEN 1 ELSE 0 END")
+            ->orderByDesc('fecha_registro')->orderByDesc('id')
+            ->get(['ejercicio_id', 'tipo_registro', 'peso', 'rm_estimado', 'fecha_registro'])
             ->unique('ejercicio_id')
             ->keyBy('ejercicio_id');
     }
@@ -944,6 +1022,25 @@ class EntrenamientoServicio
         }
 
         return $serie->carga_fija !== null ? (float) $serie->carga_fija : null;
+    }
+
+    public static function esConBarra(?string $equipamiento): bool
+    {
+        return str_contains(mb_strtolower((string) $equipamiento), 'barra');
+    }
+
+    /**
+     * Carga que se puede armar de verdad. Con barra va en saltos de 2,5 kg (1,25 por lado) y,
+     * si sale de un % del RM, nunca baja de los 20 kg de la barra vacía.
+     */
+    public static function cargaArmable(?float $kg, bool $conBarra, ?string $tipoCarga): ?float
+    {
+        if ($kg === null || ! $conBarra) {
+            return $kg;
+        }
+        $armable = round($kg / 2.5) * 2.5;
+
+        return $tipoCarga === 'PORCENTAJE_RM' ? max(self::BARRA_KG, $armable) : $armable;
     }
 
     /**
@@ -975,12 +1072,11 @@ class EntrenamientoServicio
     public function seriesParaApp(object $rutina, ?float $rm, ?string $origen): array
     {
         $equipamiento = $rutina->equipamiento ?? DB::table('entrenamiento.ejercicios')->where('id', $rutina->ejercicio_id)->value('equipamiento');
-        $conBarra = str_contains(mb_strtolower((string) $equipamiento), 'barra');
+        $conBarra = self::esConBarra($equipamiento);
 
         return $this->filasSeries($rutina)->map(function (object $serie) use ($rm, $origen, $conBarra): array {
             $kg = $this->cargaSerie($serie, $rm);
-            // Con barra, la carga se redondea a lo que se puede armar con discos (múltiplos de 2.5 kg).
-            $cargable = $kg !== null && $conBarra ? round($kg / 2.5) * 2.5 : $kg;
+            $cargable = self::cargaArmable($kg, $conBarra, $serie->tipo_carga);
             $lb = $cargable !== null ? round($cargable * self::KG_A_LB, 2) : null;
             $porcentaje = $serie->porcentaje_rm !== null ? (float) $serie->porcentaje_rm : null;
 
@@ -1006,7 +1102,7 @@ class EntrenamientoServicio
     }
 
     /** Barra olímpica de 20 kg y discos por lado (de mayor a menor) para llegar a la carga. */
-    public function armadoBarra(?float $kg, float $barra = 20.0): array
+    public function armadoBarra(?float $kg, float $barra = self::BARRA_KG): array
     {
         $porLado = $kg !== null ? max(0, ($kg - $barra) / 2) : 0;
         $discos = [];

@@ -8,6 +8,9 @@ use Illuminate\Support\Facades\DB;
 /** RM de un deportista por ejercicio: punto de partida, pruebas de fin de mes y su línea de progreso. */
 class EvolucionRmServicio
 {
+    /** RM que el propio deportista puso en la app porque todavía no tenía. */
+    public const DEL_DEPORTISTA = 'DEPORTISTA';
+
     private const DIAS_MES = 28; // el mes de planificación son 4 semanas
 
     private const DIAS_PRUEBA = 7; // la prueba se toma en la última semana
@@ -24,7 +27,10 @@ class EvolucionRmServicio
             ->where(fn ($q) => $q->where(fn ($m) => $m->where('mide_rm', true)->where('activo', true))->orWhereIn('id', $registros->keys()))
             ->orderBy('nombre')->get(['id', 'nombre', 'mide_rm', 'activo'])
             ->map(function (object $ejercicio) use ($registros): array {
-                $puntos = $registros->get($ejercicio->id, collect())->map(fn (object $r): array => [
+                // Lo que puso el deportista deja de contar cuando ya hay una marca del entrenador.
+                $marcas = $registros->get($ejercicio->id, collect());
+                $delEntrenador = $marcas->where('tipo_registro', '<>', self::DEL_DEPORTISTA);
+                $puntos = ($delEntrenador->isEmpty() ? $marcas : $delEntrenador)->map(fn (object $r): array => [
                     'fecha' => $r->fecha_registro, 'tipo' => $r->tipo_registro, 'rm' => (float) $r->rm_estimado,
                     'peso' => (float) $r->peso, 'repeticiones' => $r->repeticiones,
                 ])->values();
@@ -58,11 +64,43 @@ class EvolucionRmServicio
         return $this->consultar($deportistaId);
     }
 
+    /** De dónde salió el RM con que se calculan los kilos (lo lee la app). */
+    public static function origen(object $rm): string
+    {
+        return $rm->tipo_registro === self::DEL_DEPORTISTA ? 'rm_deportista' : 'ultimo_rm_usuario';
+    }
+
+    /**
+     * Guarda el RM que el deportista calcula para sí. Si su entrenador ya registró uno no se
+     * guarda: ese es el que vale. Devuelve si quedó guardado.
+     */
+    public function guardarPropio(int $deportistaId, int $ejercicioId, float $rm): bool
+    {
+        $actual = $this->entrenamiento->ultimosRmPorEjercicio($deportistaId)->get($ejercicioId);
+        if ($actual && $actual->tipo_registro !== self::DEL_DEPORTISTA) {
+            return false;
+        }
+        DB::table('entrenamiento.rm_registros')->updateOrInsert(
+            ['cliente_id' => $deportistaId, 'ejercicio_id' => $ejercicioId, 'tipo_registro' => self::DEL_DEPORTISTA],
+            ['peso' => $rm, 'repeticiones' => null, 'rm_estimado' => $rm, 'fecha_registro' => now('America/Guayaquil')->toDateString(),
+                'observaciones' => 'Puesto por el deportista en la app.', 'updated_at' => now()] + ($actual ? [] : ['created_at' => now()])
+        );
+
+        return true;
+    }
+
+    /** Quita solo el RM que puso el deportista; los del entrenador no se tocan. */
+    public function quitarPropio(int $deportistaId, int $ejercicioId): void
+    {
+        DB::table('entrenamiento.rm_registros')->where('cliente_id', $deportistaId)->where('ejercicio_id', $ejercicioId)
+            ->where('tipo_registro', self::DEL_DEPORTISTA)->delete();
+    }
+
     private function pruebaDelMes(int $deportistaId): ?array
     {
         $hoy = now('America/Guayaquil')->toDateString();
         $ultima = DB::table('entrenamiento.rm_registros')->where('cliente_id', $deportistaId)
-            ->where('tipo_registro', '<>', 'INICIAL')->max('fecha_registro');
+            ->whereNotIn('tipo_registro', ['INICIAL', self::DEL_DEPORTISTA])->max('fecha_registro');
 
         $plan = EntrenamientoServicio::planVigente(DB::table('entrenamiento.planes as pl')->where('pl.cliente_id', $deportistaId), $hoy)
             ->first(['pl.fecha_inicio', 'pl.fecha_fin', 'pl.es_pretemporada']);

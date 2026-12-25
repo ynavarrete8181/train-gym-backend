@@ -656,7 +656,29 @@ class EntrenamientoServicio
     {
         $this->validarEjercicioConRm((int) $datos['ejercicio_id'], $id);
 
-        return $this->obtenerRm($this->guardarRetornandoId('entrenamiento.rm_registros', $datos, $id));
+        return $this->obtenerRm($this->guardarRetornandoId('entrenamiento.rm_registros', self::calcularRm($datos), $id));
+    }
+
+    /**
+     * RM según cómo se tomó: INICIAL lo pone el entrenador a ojo, DIRECTO es una repetición
+     * máxima y ESTIMADO sale de una serie de 1 a 10 repeticiones (fórmula de Epley).
+     */
+    public static function calcularRm(array $datos): array
+    {
+        $repeticiones = $datos['repeticiones'] ?? null;
+        $peso = (float) $datos['peso'];
+        if ($datos['tipo_registro'] === 'ESTIMADO') {
+            if (empty($repeticiones)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['repeticiones' => 'Indica de 1 a 10 repeticiones para estimar la RM.']);
+            }
+
+            return ['rm_estimado' => round($peso * (1 + $repeticiones / 30), 2)] + $datos;
+        }
+        if ($datos['tipo_registro'] === 'DIRECTO' && $repeticiones !== null && (int) $repeticiones !== 1) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['repeticiones' => 'La 1RM directa requiere una repetición.']);
+        }
+
+        return ['repeticiones' => $datos['tipo_registro'] === 'DIRECTO' ? 1 : null, 'rm_estimado' => $peso] + $datos;
     }
 
     /** Solo se toma RM a los ejercicios marcados por el entrenador; un registro anterior puede corregirse sin cambiar de ejercicio. */
@@ -682,6 +704,7 @@ class EntrenamientoServicio
             ->join('entrenamiento.ejercicios', 'r1.ejercicio_id', '=', 'entrenamiento.ejercicios.id')
             ->select('r1.ejercicio_id', 'entrenamiento.ejercicios.nombre as ejercicio_nombre', 'r1.peso', 'r1.rm_estimado', 'r1.fecha_registro')
             ->where('r1.cliente_id', $clienteId)
+            ->orderBy('r1.id') // con dos del mismo día queda el último registrado
             ->whereRaw('r1.fecha_registro = (select max(r2.fecha_registro) from entrenamiento.rm_registros r2 where r2.cliente_id = r1.cliente_id and r2.ejercicio_id = r1.ejercicio_id)')
             ->get();
 

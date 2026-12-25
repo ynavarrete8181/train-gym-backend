@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Entrenamiento\Web\EntrenamientoControlador;
 use App\Http\Controllers\Api\Entrenamiento\Web\PlanificacionControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PruebaRmControlador;
 use App\Http\Controllers\Api\Entrenamiento\Web\PruebasRendimientoControlador;
 use Illuminate\Support\Facades\Route;
 
@@ -87,6 +88,9 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
         ->middleware('base.permiso:ENTRENAMIENTO-RM,GIMNASIO-DEPORTISTAS')
         ->name('entrenamiento.rm.ultimos');
     Route::middleware(['base.permiso:ENTRENAMIENTO-RM'])->group(function (): void {
+        // Varios ejercicios de una vez (RM inicial o prueba de fin de mes) y su evolución.
+        Route::get('deportistas/{id}/rm', [PruebaRmControlador::class, 'evolucion'])->whereNumber('id')->name('entrenamiento.rm.evolucion');
+        Route::post('deportistas/{id}/rm', [PruebaRmControlador::class, 'guardar'])->whereNumber('id')->name('entrenamiento.rm.prueba');
         Route::post('registros-rm', [EntrenamientoControlador::class, 'guardarRm'])->name('entrenamiento.rm.store');
         Route::put('registros-rm/{id}', [EntrenamientoControlador::class, 'guardarRm'])->name('entrenamiento.rm.update');
     });

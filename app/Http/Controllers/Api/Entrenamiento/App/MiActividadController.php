@@ -14,7 +14,7 @@ class MiActividadController extends Controller
         $id = $this->deportistaId($request);
         $datos = $id ? DB::table('entrenamiento.rm_registros as rm')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'rm.ejercicio_id')
-            ->where('rm.cliente_id', $id)->orderByDesc('rm.fecha_registro')->orderBy('e.nombre')
+            ->where('rm.cliente_id', $id)->orderByDesc('rm.fecha_registro')->orderByDesc('rm.id')
             ->get(['rm.id', 'e.nombre as ejercicio', 'e.grupo_muscular', 'e.equipamiento', 'e.url_recurso', 'e.video_path', 'rm.tipo_registro', 'rm.peso', 'rm.repeticiones', 'rm.repeticiones as repeticiones_usadas', 'rm.rm_estimado', 'rm.fecha_registro', 'rm.observaciones'])
             ->map(function ($rm): array {
                 $estimado = (float) $rm->rm_estimado;

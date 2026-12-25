@@ -61,17 +61,25 @@ class EvolucionRmServicio
     private function pruebaDelMes(int $deportistaId): ?array
     {
         $hoy = now('America/Guayaquil')->toDateString();
-        $inicio = DB::table('entrenamiento.planes')->where('cliente_id', $deportistaId)->where('estado', 'ACTIVO')
-            ->whereDate('fecha_inicio', '<=', $hoy)
-            ->where(fn ($q) => $q->whereNull('fecha_fin')->orWhereDate('fecha_fin', '>=', $hoy))
-            ->orderByDesc('fecha_inicio')->orderByDesc('id')->value('fecha_inicio');
-        if (! $inicio) {
-            return null;
-        }
         $ultima = DB::table('entrenamiento.rm_registros')->where('cliente_id', $deportistaId)
             ->where('tipo_registro', '<>', 'INICIAL')->max('fecha_registro');
 
-        return self::ventanaPrueba($inicio, $hoy, $ultima);
+        $plan = EntrenamientoServicio::planVigente(DB::table('entrenamiento.planes as pl')->where('pl.cliente_id', $deportistaId), $hoy)
+            ->first(['pl.fecha_inicio', 'pl.fecha_fin', 'pl.es_pretemporada']);
+        if ($plan?->es_pretemporada) {
+            return self::ventanaPretemporada($plan->fecha_fin, $hoy, $ultima);
+        }
+
+        // Pretemporada recién terminada sin su prueba: es lo primero que falta al volver.
+        $terminada = DB::table('entrenamiento.planes')->where('cliente_id', $deportistaId)
+            ->where('es_pretemporada', true)->where('estado', 'ACTIVO')->whereDate('fecha_fin', '<', $hoy)
+            ->whereDate('fecha_fin', '>=', Carbon::parse($hoy)->subDays(self::DIAS_MES)->toDateString())->max('fecha_fin');
+        $prueba = $terminada ? self::ventanaPretemporada($terminada, $hoy, $ultima) : null;
+        if ($prueba && $prueba['estado'] === 'TOCA') {
+            return $prueba;
+        }
+
+        return $plan ? self::ventanaPrueba($plan->fecha_inicio, $hoy, $ultima) : null;
     }
 
     /** Última semana del mes en curso del plan y si en ella toca, falta o ya se hizo la prueba. */
@@ -80,9 +88,21 @@ class EvolucionRmServicio
         $inicio = Carbon::parse($inicioPlan)->startOfDay();
         $mes = intdiv((int) $inicio->diffInDays(Carbon::parse($hoy)->startOfDay()), self::DIAS_MES) + 1;
         $hasta = $inicio->copy()->addDays($mes * self::DIAS_MES - 1)->toDateString();
+
+        return ['mes' => $mes] + self::estadoPrueba($hasta, $hoy, $ultimaPrueba);
+    }
+
+    /** La pretemporada se mide una vez, en su última semana (sin mes). */
+    public static function ventanaPretemporada(string $fin, string $hoy, ?string $ultimaPrueba): array
+    {
+        return ['mes' => null] + self::estadoPrueba($fin, $hoy, $ultimaPrueba);
+    }
+
+    private static function estadoPrueba(string $hasta, string $hoy, ?string $ultimaPrueba): array
+    {
         $desde = Carbon::parse($hasta)->subDays(self::DIAS_PRUEBA - 1)->toDateString();
 
-        return ['mes' => $mes, 'desde' => $desde, 'hasta' => $hasta, 'estado' => match (true) {
+        return ['desde' => $desde, 'hasta' => $hasta, 'estado' => match (true) {
             $ultimaPrueba !== null && $ultimaPrueba >= $desde => 'HECHA',
             $hoy >= $desde => 'TOCA',
             default => 'FALTA',

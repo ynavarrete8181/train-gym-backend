@@ -32,13 +32,7 @@ class RutinaDeportistaServicio
         // y se consulta SOLO el plan de entrenamiento activo de este deportista.
         $plan = DB::table('entrenamiento.planes as pl')
             ->where('pl.cliente_id', $deportistaId)
-            ->where('pl.estado', 'ACTIVO')
-            ->whereDate('pl.fecha_inicio', '<=', now('America/Guayaquil')->toDateString())
-            ->where(function ($q): void {
-                $q->whereNull('pl.fecha_fin')->orWhereDate('pl.fecha_fin', '>=', now('America/Guayaquil')->toDateString());
-            })
-            ->orderByDesc('pl.fecha_inicio')
-            ->orderByDesc('pl.id')
+            ->tap(fn ($q) => EntrenamientoServicio::planVigente($q, now('America/Guayaquil')->toDateString()))
             ->first(['pl.id', 'pl.nombre', 'pl.objetivo', 'pl.fecha_inicio', 'pl.fecha_fin']);
 
         $entrenamiento = $this->entrenamiento;

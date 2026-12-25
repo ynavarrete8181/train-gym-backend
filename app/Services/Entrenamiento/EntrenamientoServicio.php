@@ -515,20 +515,32 @@ class EntrenamientoServicio
     }
 
     /**
+     * Deja en la consulta el plan propio que rige en una fecha: primero la pretemporada y,
+     * si no hay, el que empezó más tarde. Única regla para la app y para quien planifica.
+     */
+    public static function planVigente(\Illuminate\Database\Query\Builder $query, mixed $fecha, string $tabla = 'pl'): \Illuminate\Database\Query\Builder
+    {
+        return $query->where("$tabla.estado", 'ACTIVO')->where("$tabla.es_modelo", false)
+            ->whereDate("$tabla.fecha_inicio", '<=', $fecha)
+            ->where(fn ($q) => $q->whereNull("$tabla.fecha_fin")->orWhereDate("$tabla.fecha_fin", '>=', $fecha))
+            ->orderByDesc("$tabla.es_pretemporada")->orderByDesc("$tabla.fecha_inicio")->orderByDesc("$tabla.id")->limit(1);
+    }
+
+    /**
      * Copia una rutina modelo a un plan propio del cliente para personalizarla.
      * Desde ese momento el cliente ve su plan propio en vez del modelo.
      */
-    public function asignarModelo(int $modeloId, int $clienteId, string $fechaInicio, ?int $entrenadorId): object
+    public function asignarModelo(int $modeloId, int $clienteId, string $fechaInicio, ?int $entrenadorId, array $cambios = [], string $prefijo = ''): object
     {
         $modelo = DB::table('entrenamiento.planes')->where('id', $modeloId)->where('es_modelo', true)->first();
         if (! $modelo) {
             throw new \Illuminate\Database\Eloquent\ModelNotFoundException('La rutina modelo no existe.');
         }
 
-        return DB::transaction(function () use ($modelo, $clienteId, $fechaInicio, $entrenadorId): object {
+        return DB::transaction(function () use ($modelo, $clienteId, $fechaInicio, $entrenadorId, $cambios, $prefijo): object {
             $semanas = max(1, (int) DB::table('entrenamiento.rutinas')->where('plan_id', $modelo->id)->max('semana'));
-            $planId = $this->guardarRetornandoId('entrenamiento.planes', [
-                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => $modelo->nombre, 'sistema' => $modelo->sistema,
+            $planId = $this->guardarRetornandoId('entrenamiento.planes', $cambios + [
+                'cliente_id' => $clienteId, 'entrenador_id' => $entrenadorId, 'nombre' => mb_substr($prefijo.$modelo->nombre, 0, 150), 'sistema' => $modelo->sistema,
                 'objetivo' => $modelo->objetivo, 'observaciones' => $modelo->observaciones,
                 'fecha_inicio' => $fechaInicio,
                 'fecha_fin' => \Illuminate\Support\Carbon::parse($fechaInicio)->addWeeks($semanas)->subDay()->toDateString(),

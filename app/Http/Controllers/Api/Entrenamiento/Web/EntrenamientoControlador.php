@@ -151,6 +151,11 @@ class EntrenamientoControlador extends Controller
             'observaciones' => 'nullable|string',
         ]);
 
+        // Una pretemporada siempre tiene fecha de fin: es lo que devuelve al deportista a su plan.
+        if ($id && empty($datos['fecha_fin']) && DB::table('entrenamiento.planes')->where('id', $id)->value('es_pretemporada')) {
+            throw ValidationException::withMessages(['fecha_fin' => 'La pretemporada necesita una fecha de fin.']);
+        }
+
         return ApiResponse::exito('Plan guardado correctamente.', (array) $this->entrenamiento->guardarPlan($datos, $id), [], $id ? 200 : 201);
     }
 

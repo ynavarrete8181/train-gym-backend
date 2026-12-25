@@ -11,6 +11,7 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
     Route::middleware(['base.permiso:ENTRENAMIENTO-PLANIFICACION'])->group(function (): void {
         Route::get('planificacion/deportistas', [PlanificacionControlador::class, 'deportistas'])->name('entrenamiento.planificacion.deportistas');
         Route::put('planificacion/deportistas/{id}/entrenador', [PlanificacionControlador::class, 'asignarEntrenador'])->whereNumber('id')->name('entrenamiento.planificacion.entrenador');
+        Route::post('planificacion/deportistas/{id}/pretemporada', [PlanificacionControlador::class, 'crearPretemporada'])->whereNumber('id')->name('entrenamiento.planificacion.pretemporada');
     });
 
     Route::get('sesiones', [EntrenamientoControlador::class, 'sesiones'])

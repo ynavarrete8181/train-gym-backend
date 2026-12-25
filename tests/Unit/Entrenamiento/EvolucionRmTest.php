@@ -18,6 +18,16 @@ class EvolucionRmTest extends TestCase
         EntrenamientoServicio::calcularRm(['tipo_registro' => 'ESTIMADO', 'peso' => 100]);
     }
 
+    public function test_la_pretemporada_se_mide_en_su_ultima_semana_y_queda_pendiente_al_terminar(): void
+    {
+        $prueba = fn (string $hoy, ?string $ultima = null): string => EvolucionRmServicio::ventanaPretemporada('2027-01-31', $hoy, $ultima)['estado'];
+
+        $this->assertSame('FALTA', $prueba('2027-01-24'));
+        $this->assertSame('TOCA', $prueba('2027-01-25', '2027-01-03'));
+        $this->assertSame('TOCA', $prueba('2027-02-05', '2027-01-03'));
+        $this->assertSame('HECHA', $prueba('2027-02-05', '2027-01-30'));
+    }
+
     public function test_la_prueba_toca_en_la_ultima_semana_de_cada_mes(): void
     {
         $prueba = fn (string $hoy, ?string $ultima = null): array => EvolucionRmServicio::ventanaPrueba('2026-11-30', $hoy, $ultima);

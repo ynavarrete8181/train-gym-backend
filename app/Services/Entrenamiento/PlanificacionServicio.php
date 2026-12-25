@@ -24,12 +24,15 @@ class PlanificacionServicio
                 ->whereDate('m.fecha_inicio', '<=', $hoy)->whereDate('m.fecha_fin', '>=', $hoy)
                 ->orderByRaw("CASE WHEN mp.tipo_producto = 'MEMBRESIA' THEN 0 ELSE 1 END")->orderByDesc('m.fecha_inicio')
                 ->limit(1)->select('mp.nombre', 'mp.requiere_entrenador', 'm.fecha_fin'), 'mem')
-            ->leftJoinLateral(DB::table('entrenamiento.planes as pl')
-                ->whereColumn('pl.cliente_id', 'd.id')->where('pl.estado', 'ACTIVO')->where('pl.es_modelo', false)
-                ->whereDate('pl.fecha_inicio', '<=', $hoy)
-                ->where(fn ($q) => $q->whereNull('pl.fecha_fin')->orWhereDate('pl.fecha_fin', '>=', $hoy))
-                ->orderByDesc('pl.fecha_inicio')->orderByDesc('pl.id')
-                ->limit(1)->select('pl.id', 'pl.nombre', 'pl.sistema', 'pl.fecha_fin'), 'plan')
+            ->leftJoinLateral(EntrenamientoServicio::planVigente(DB::table('entrenamiento.planes as pl')->whereColumn('pl.cliente_id', 'd.id'), $hoy)
+                ->select('pl.id', 'pl.nombre', 'pl.sistema', 'pl.fecha_fin', 'pl.es_pretemporada'), 'plan')
+            // Pretemporada en curso o la próxima, y el plan al que vuelve cuando termina.
+            ->leftJoinLateral(DB::table('entrenamiento.planes as pt')
+                ->whereColumn('pt.cliente_id', 'd.id')->where('pt.estado', 'ACTIVO')->where('pt.es_pretemporada', true)
+                ->whereDate('pt.fecha_fin', '>=', $hoy)->orderBy('pt.fecha_inicio')
+                ->limit(1)->select('pt.fecha_inicio', 'pt.fecha_fin'), 'pre')
+            ->leftJoinLateral(EntrenamientoServicio::planVigente(DB::table('entrenamiento.planes as pl')->whereColumn('pl.cliente_id', 'd.id'), DB::raw('pre.fecha_fin + 1'))
+                ->select('pl.nombre'), 'despues')
             ->leftJoinLateral(DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
                 ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'a.entrenador_id')
                 ->join('seguridad.users as ue', 'ue.id', '=', 'e.usuario_id')
@@ -47,6 +50,8 @@ class PlanificacionServicio
                 'mem.nombre as membresia', 'mem.fecha_fin as membresia_fin',
                 DB::raw('COALESCE(mem.requiere_entrenador, false) as requiere_entrenador'),
                 'plan.id as plan_id', 'plan.nombre as plan_nombre', 'plan.sistema', 'plan.fecha_fin as plan_fin',
+                DB::raw('COALESCE(plan.es_pretemporada, false) as en_pretemporada'),
+                'pre.fecha_inicio as pretemporada_inicio', 'pre.fecha_fin as pretemporada_fin', 'despues.nombre as pretemporada_despues',
                 'ent.id as entrenador_id', 'ent.name as entrenador',
             ])->all();
     }

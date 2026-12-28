@@ -26,6 +26,7 @@ Route::middleware(['base.auth'])->prefix('ventas')->group(function (): void {
         Route::get('ventas/{id}/detalle', [VentaControlador::class, 'detalleVenta'])->name('ventas.ventas.detalle');
         Route::get('ventas/{id}/comprobante.pdf', [VentaControlador::class, 'comprobantePdf'])->name('ventas.ventas.comprobante-pdf');
         Route::get('pos/cuentas-abiertas', [VentaControlador::class, 'cuentasAbiertasPos'])->name('ventas.pos.cuentas-abiertas');
+        Route::get('pos/renovaciones-por-adelantar', [VentaControlador::class, 'renovacionesPorAdelantarPos'])->name('ventas.pos.renovaciones-por-adelantar');
         Route::get('pos/contexto', [VentaControlador::class, 'contextoPos'])->name('ventas.pos.contexto');
         Route::get('pos/cotizar-beneficio', [VentaControlador::class, 'cotizarBeneficioPos'])->name('ventas.pos.cotizar-beneficio');
         Route::post('pos', [VentaControlador::class, 'guardarVentaPos'])->name('ventas.pos.store');

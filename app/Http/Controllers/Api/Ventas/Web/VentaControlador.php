@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\Ventas\CajaServicio;
 use App\Services\Ventas\ComprobanteCorreoServicio;
 use App\Services\Ventas\ComprobantePdfServicio;
+use App\Services\Ventas\RenovacionesPorAdelantarServicio;
 use App\Services\Ventas\TurnoCajaServicio;
 use App\Services\Ventas\VentaFiltroServicio;
 use App\Services\Ventas\VentaPosServicio;
@@ -64,6 +65,12 @@ class VentaControlador extends Controller
             'Venta anulada: se registró la devolución y el inventario regresó al stock.',
             (array) $this->ventas->anularVentaPagada($id, $datos['motivo'], (int) $request->user()->id),
         );
+    }
+
+    /** Renovaciones que aún no empiezan y se pueden cobrar hoy dentro de un cobro conjunto. */
+    public function renovacionesPorAdelantarPos(Request $request, RenovacionesPorAdelantarServicio $servicio)
+    {
+        return ApiResponse::exito('Renovaciones por adelantar consultadas.', $servicio->listar((int) $request->user()->id));
     }
 
     public function cuentasAbiertasPos(Request $request)
@@ -249,8 +256,11 @@ class VentaControlador extends Controller
         $datos = $request->validate([
             'responsable_persona_id' => 'required|integer|exists:pgsql.personas.personas,id',
             'conjunto' => 'nullable|boolean',
-            'venta_ids' => 'required|array|min:1',
+            'venta_ids' => 'required_without:cuota_ids|array',
             'venta_ids.*' => 'required|integer|distinct|exists:pgsql.ventas.ventas,id',
+            // Solo en cobro conjunto: cuotas de renovaciones que se pagan por adelantado.
+            'cuota_ids' => 'nullable|array|exclude_unless:conjunto,true',
+            'cuota_ids.*' => 'integer|distinct',
             'observaciones' => 'nullable|string|max:1000',
             'pagos' => 'required|array|min:1',
             'pagos.*.metodo_pago' => 'required|string|in:EFECTIVO,TARJETA,TRANSFERENCIA,DEPOSITO,OTRO',

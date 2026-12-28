@@ -22,7 +22,7 @@ class ResumenContratoPdfServicio
         'CONFIGURAR_CONTRATO' => 'Configuración del contrato', 'CONTRATACION' => 'Contratación',
         'DESCUENTO_RENOVADO' => 'Descuento renovado', 'CAMBIO_PRECIO' => 'Cambio de precio del contrato', 'PRECIO_RENOVACION' => 'Precio de renovación configurado', 'EDICION_ADMINISTRATIVA' => 'Edición administrativa',
         'PROGRAMAR_CONGELACION' => 'Congelación programada', 'REPROGRAMAR_CONGELACION' => 'Cambio de fechas de congelación',
-        'PRORROGAR_CONGELACION' => 'Prórroga de congelación', 'CANCELAR_CONGELACION' => 'Cancelación de congelación',
+        'PRORROGAR_CONGELACION' => 'Prórroga de congelación', 'CANCELAR_CONGELACION' => 'Cancelación de congelación', 'ANULAR_CONGELACION' => 'Anulación de congelación',
         'REABRIR' => 'Reapertura de membresía', 'MODIFICACION' => 'Modificación administrativa',
         'ACTUALIZAR_CONTRATO' => 'Actualización contractual',
     ];

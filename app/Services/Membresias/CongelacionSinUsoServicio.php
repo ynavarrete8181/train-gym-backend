@@ -286,6 +286,102 @@ final class CongelacionSinUsoServicio
         ];
     }
 
+    /**
+     * Anular una congelación registrada por error (el deportista sí asistió). Congelar sin uso no
+     * mueve fechas hasta reactivar, así que el período conserva las suyas: solo hay que devolver
+     * el contrato a pendiente de pago y volver a emitir la cuota con su vencimiento original.
+     */
+    public function evaluarAnulacion(int $id): array
+    {
+        $no = fn (string $motivo) => ['disponible' => false, 'motivo' => $motivo];
+        $s = DB::table('membresias.membresia_suspensiones')->where('membresia_id', $id)
+            ->where('tipo', self::TIPO)->where('estado', 'VIGENTE')->orderByDesc('id')->first();
+        if (! $s) {
+            return $no('Solo se anula una congelación sin uso que siga vigente.');
+        }
+        $detalle = $this->detalle($s);
+        $m = DB::table('membresias.membresias')->where('id', $id)->first();
+        $cuota = DB::table('membresias.membresia_cuotas')->where('id', $detalle['cuota_id'])->first();
+        $periodo = DB::table('membresias.membresia_periodos')->where('id', $detalle['periodo_id'])->first();
+        $inicio = substr((string) ($periodo->fecha_inicio ?? ''), 0, 10);
+        $fin = substr((string) ($periodo->fecha_fin ?? ''), 0, 10);
+        if (! $m || $m->estado !== 'CONGELADA' || ! $cuota || $cuota->estado !== 'ANULADA' || ! $periodo || $periodo->venta_id
+            || $inicio !== $detalle['periodo_inicio'] || $fin !== $detalle['periodo_fin']) {
+            return $no('El período o su cuota cambiaron después de congelar; requiere revisión.');
+        }
+        if ($fin < now('America/Guayaquil')->toDateString()) {
+            return $no('El período congelado ya terminó; requiere revisión administrativa.');
+        }
+
+        return [
+            'disponible' => true,
+            'motivo' => null,
+            'suspension_id' => (int) $s->id,
+            'movimiento_inicio_id' => (int) $s->movimiento_inicio_id,
+            'cuota_id' => (int) $cuota->id,
+            'numero_periodo' => (int) $periodo->numero_periodo,
+            'periodo_inicio' => $inicio,
+            'periodo_fin' => $fin,
+            'vencimiento_cuota' => substr((string) $cuota->fecha_vencimiento, 0, 10),
+            'venta_anulada' => $detalle['venta_anulada']['numero'] ?? null,
+            'monto' => round((float) ($detalle['venta_anulada']['total'] ?? $cuota->monto), 2),
+            'fecha_fin' => substr((string) $m->fecha_fin, 0, 10),
+        ];
+    }
+
+    public function anular(int $id, int $suspensionId, string $motivo, int $usuarioId): array
+    {
+        return DB::transaction(function () use ($id, $suspensionId, $motivo, $usuarioId): array {
+            DB::table('membresias.membresias')->where('id', $id)->lockForUpdate()->first();
+            DB::table('membresias.membresia_suspensiones')->where('id', $suspensionId)->lockForUpdate()->first();
+            $e = $this->evaluarAnulacion($id);
+            if (! $e['disponible'] || $e['suspension_id'] !== $suspensionId) {
+                throw ValidationException::withMessages(['suspension_id' => $e['motivo'] ?? 'La congelación cambió; vuelve a cargar el contrato.']);
+            }
+
+            $movimientoId = DB::table('membresias.membresia_movimientos')->insertGetId([
+                'membresia_id' => $id,
+                'tipo' => PoliticaCicloVidaMembresia::ANULAR_CONGELACION,
+                'estado' => 'CONFIRMADO',
+                'fecha_efectiva' => now('America/Guayaquil')->toDateString(),
+                'motivo' => trim($motivo),
+                'usuario_id' => $usuarioId,
+                'autorizado_por' => $usuarioId,
+                'movimiento_origen_id' => $e['movimiento_inicio_id'],
+                'detalle' => json_encode([
+                    'tipo' => self::TIPO,
+                    'suspension_id' => $suspensionId,
+                    'numero_periodo' => $e['numero_periodo'],
+                    'periodo_inicio' => $e['periodo_inicio'],
+                    'periodo_fin' => $e['periodo_fin'],
+                    'cuota_id' => $e['cuota_id'],
+                    'venta_anulada' => $e['venta_anulada'],
+                ], JSON_THROW_ON_ERROR),
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('membresias.membresia_suspensiones')->where('id', $suspensionId)->update([
+                'estado' => 'ANULADA', 'movimiento_fin_id' => $movimientoId, 'dias_reconocidos' => 0, 'updated_at' => now(),
+            ]);
+            // La cuota conserva sus fechas originales y se vuelve a emitir con una venta nueva.
+            DB::table('membresias.membresia_cuotas')->where('id', $e['cuota_id'])->update([
+                'estado' => 'PROGRAMADA', 'venta_id' => null, 'emitida_at' => null, 'anulada_at' => null, 'updated_at' => now(),
+            ]);
+            DB::table('membresias.membresias')->where('id', $id)->update([
+                'estado' => 'PENDIENTE_PAGO',
+                'estado_id' => $this->estados->idPorValor('MEMBRESIA', 'PENDIENTE_PAGO'),
+                'updated_at' => now(),
+            ]);
+            $ventaId = app(EmisionCuotasServicio::class)->emitirPorFecha($e['cuota_id']);
+            if (! $ventaId) {
+                throw ValidationException::withMessages(['suspension_id' => 'No se pudo volver a emitir la cuota; la congelación no se anuló.']);
+            }
+            $venta = DB::table('ventas.ventas')->where('id', $ventaId)->first(['numero', 'total']);
+
+            return ['movimiento_id' => $movimientoId, 'cuota_emitida' => $venta->numero,
+                'monto' => round((float) $venta->total, 2)] + $e;
+        });
+    }
+
     private function detalle(object $s): array
     {
         $mov = DB::table('membresias.membresia_movimientos')->where('id', $s->movimiento_inicio_id)->first();

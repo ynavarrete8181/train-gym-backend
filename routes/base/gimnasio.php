@@ -138,6 +138,7 @@ Route::middleware(['base.auth'])->prefix('gimnasio')->group(function (): void {
         Route::post('membresias/{id}/congelacion/{suspensionId}/preview-prorroga', [CicloVidaMembresiaControlador::class, 'previsualizarProrroga'])->whereNumber('id')->whereNumber('suspensionId');
         Route::put('membresias/{id}/congelacion/{suspensionId}/prorroga', [CicloVidaMembresiaControlador::class, 'prorrogar'])->whereNumber('id')->whereNumber('suspensionId');
         Route::post('membresias/{id}/congelacion-sin-uso', [CicloVidaMembresiaControlador::class, 'congelarSinUso'])->whereNumber('id')->name('gimnasio.membresias.congelacion.sin-uso');
+        Route::post('membresias/{id}/congelacion-sin-uso/{suspensionId}/anular', [CicloVidaMembresiaControlador::class, 'anularSinUso'])->whereNumber('id')->whereNumber('suspensionId')->name('gimnasio.membresias.congelacion.sin-uso.anular');
         Route::post('membresias/{id}/congelacion', [CicloVidaMembresiaControlador::class, 'congelar'])->whereNumber('id')->name('gimnasio.membresias.congelacion');
         Route::get('membresias/{id}/reactivacion/preview', [CicloVidaMembresiaControlador::class, 'previsualizarReactivacion'])->whereNumber('id')->name('gimnasio.membresias.reactivacion.preview');
         Route::post('membresias/{id}/reactivacion', [CicloVidaMembresiaControlador::class, 'reactivar'])->whereNumber('id')->name('gimnasio.membresias.reactivacion');

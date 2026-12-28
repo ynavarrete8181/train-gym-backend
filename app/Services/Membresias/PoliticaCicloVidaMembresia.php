@@ -18,6 +18,7 @@ final class PoliticaCicloVidaMembresia
     public const CANCELAR_PROGRAMACION = 'CANCELAR_PROGRAMACION';
     public const PRORROGAR_CONGELACION = 'PRORROGAR_CONGELACION';
     public const REACTIVAR = 'REACTIVAR';
+    public const ANULAR_CONGELACION = 'ANULAR_CONGELACION';
     public const CERRAR = 'CERRAR';
     public const REAPERTURA_EXCEPCIONAL = 'REAPERTURA_EXCEPCIONAL';
     public const RECONTRATAR = 'RECONTRATAR';

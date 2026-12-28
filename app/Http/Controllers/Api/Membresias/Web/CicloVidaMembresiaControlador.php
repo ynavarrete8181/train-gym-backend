@@ -136,6 +136,9 @@ final class CicloVidaMembresiaControlador extends Controller
             'dias_retroactivos' => \App\Services\Membresias\CicloVidaMembresiaServicio::DIAS_RETROACTIVOS,
             'permite_pendiente_pago' => strtoupper((string) $resumen['estado']) === 'PENDIENTE_PAGO',
         ] : null;
+        // Anular una congelación sin uso registrada por error: solo administración.
+        $resumen['anulacion_sin_uso'] = $admin && strtoupper((string) $resumen['estado']) === 'CONGELADA'
+            ? app(\App\Services\Membresias\CongelacionSinUsoServicio::class)->evaluarAnulacion($id) : null;
         $resumen['puede_reabrir'] = strtoupper((string) $resumen['estado']) === 'CANCELADA'
             && $this->alcance->esGlobal((int) $request->user()->id);
         // Cambiar el precio pactado: solo administradores, contratos (no pases) no cancelados.
@@ -253,6 +256,17 @@ final class CicloVidaMembresiaControlador extends Controller
         ]);
         return ApiResponse::exito('Contrato congelado sin uso: la cuota quedó anulada y se volverá a emitir al regresar.',
             app(\App\Services\Membresias\CongelacionSinUsoServicio::class)->congelar($id, $datos, (int) $request->user()->id));
+    }
+
+    /** Anular una congelación sin uso: el período vuelve a sus fechas y su cuota se emite otra vez. */
+    public function anularSinUso(Request $request, int $id, int $suspensionId)
+    {
+        $this->validarAlcance($request, $id);
+        abort_unless($this->alcance->puedeGestionarCartera((int) $request->user()->id), 403,
+            'Solo administración puede anular una congelación.');
+        $datos = $request->validate(['motivo' => 'required|string|min:8|max:1000']);
+        return ApiResponse::exito('Congelación anulada: el período conserva sus fechas y su cuota vuelve a estar por cobrar.',
+            app(\App\Services\Membresias\CongelacionSinUsoServicio::class)->anular($id, $suspensionId, $datos['motivo'], (int) $request->user()->id));
     }
 
     public function previsualizarReactivacion(Request $request, int $id)

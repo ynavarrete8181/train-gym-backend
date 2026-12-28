@@ -21,6 +21,7 @@ class VentaPosServicio
         private readonly EstadoCatalogoServicio $estados,
         private readonly MembresiaServicio $membresias,
         private readonly DescuentoDeportistaServicio $beneficios,
+        private readonly RenovacionesPorAdelantarServicio $porAdelantar,
     ) {
     }
 
@@ -479,23 +480,29 @@ class VentaPosServicio
                 throw ValidationException::withMessages(['turno_caja_id' => 'Debes abrir un turno de caja antes de cobrar.']);
             }
 
+            $conjunto = (bool) ($datos['conjunto'] ?? false);
+            // Renovaciones que se pagan antes de empezar: su cuenta nace con este cobro.
+            $adelantadas = $conjunto && ! empty($datos['cuota_ids'])
+                ? $this->porAdelantar->emitir($datos['cuota_ids'], $usuarioId)
+                : collect();
+            $ventaIds = collect($datos['venta_ids'] ?? [])->map(fn ($id): int => (int) $id)->merge($adelantadas)->unique()->values();
+
             $responsableId = (int) $datos['responsable_persona_id'];
             $ventas = DB::table('ventas.ventas as v')
                 ->leftJoin('clientes.deportistas as d', 'd.id', '=', 'v.cliente_id')
                 ->leftJoin('personas.personas as persona', 'persona.id', '=', 'd.persona_id')
-                ->whereIn('v.id', array_map('intval', $datos['venta_ids']))
+                ->whereIn('v.id', $ventaIds)
                 ->orderBy('v.fecha_venta')
                 ->orderBy('v.id')
                 ->lock('FOR UPDATE OF v')
                 ->get(['v.*', 'd.persona_id as cliente_persona_id', DB::raw("TRIM(persona.nombre_completo) as cliente_nombre")]);
 
-            if ($ventas->count() !== count(array_unique($datos['venta_ids']))) {
+            if ($ventas->count() !== $ventaIds->count()) {
                 throw ValidationException::withMessages(['venta_ids' => 'Alguna de las cuentas ya no existe.']);
             }
 
             // Cobro conjunto: cuentas de distintos clientes (pareja, familia, amigos) pagadas con
             // un solo dinero. No crea vínculos entre ellos; quien paga es uno de los titulares.
-            $conjunto = (bool) ($datos['conjunto'] ?? false);
             $responsable = null;
             if ($conjunto) {
                 if ($ventas->count() < 2) {
@@ -530,6 +537,10 @@ class VentaPosServicio
             }
             if ($montoCobro > $saldoTotal + 0.00001) {
                 throw ValidationException::withMessages(['pagos' => 'La suma de los pagos supera el saldo de las cuentas elegidas.']);
+            }
+
+            if ($adelantadas->isNotEmpty() && $montoCobro < $saldoTotal - 0.00001) {
+                throw ValidationException::withMessages(['pagos' => 'Un cobro con renovaciones por adelantado se paga completo: el total es $' . number_format($saldoTotal, 2) . '.']);
             }
 
             $operacionCobroId = 'COBRO-OP-' . now()->format('YmdHis') . '-' . random_int(1000, 9999);

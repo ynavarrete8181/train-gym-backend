@@ -24,7 +24,7 @@ class LoginController extends Controller
             'identificador' => $identificador,
             'password' => $request->input('password'),
         ], [
-            'identificador' => ['required', 'string', 'max:160', 'regex:/^(?:[0-9]{8,20}|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$/'],
+            'identificador' => ['required', 'string', 'max:160', 'regex:'.AuthService::PATRON_IDENTIFICADOR],
             'password' => ['required', 'string'],
         ])->validate();
 
@@ -42,6 +42,7 @@ class LoginController extends Controller
                 'email' => $login['usuario']->email,
                 'cedula' => $login['usuario']->cedula,
                 'usr_tipo' => $login['usuario']->usr_tipo,
+                'requiere_cambio_password' => (bool) $login['usuario']->requiere_cambio_password,
                 'rol_nombre' => \Illuminate\Support\Facades\DB::table('seguridad.cpu_userrole')
                     ->where('id_userrole', $login['usuario']->usr_tipo)->value('role'),
             ],

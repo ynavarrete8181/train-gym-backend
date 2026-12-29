@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Cambio de la clave temporal desde la app móvil. Aplica las mismas reglas
+ * Cambio de la clave temporal desde la app o la web. Aplica las mismas reglas
  * que /base/auth/cambiar-clave, pero conserva la sesión actual (la app
  * continúa al inicio sin volver a pedir login) y cierra las demás.
  */
@@ -36,6 +36,8 @@ class CambiarClaveTemporalController extends Controller
                 'regex:/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9\s]/u',
             ],
         ], [
+            'password.min' => 'La nueva contraseña debe tener al menos 8 caracteres.',
+            'password.confirmed' => 'La confirmación no coincide con la nueva contraseña.',
             'password.regex' => 'La nueva contraseña debe tener mayúscula, minúscula, número y un símbolo.',
         ]);
 
@@ -55,7 +57,7 @@ class CambiarClaveTemporalController extends Controller
         }
 
         DB::transaction(function () use ($usuario, $datos, $request): void {
-            $usuario->update(['password' => Hash::make($datos['password'])]);
+            $usuario->update(['password' => Hash::make($datos['password'])] + User::SIN_CLAVE_TEMPORAL);
             DB::table('seguridad.tokens_acceso')
                 ->where('id_usuario', $usuario->id)
                 ->where('token_hash', '<>', hash('sha256', (string) $request->bearerToken()))
@@ -69,7 +71,7 @@ class CambiarClaveTemporalController extends Controller
             'registro_id' => $usuario->id,
             'datos_antes' => null,
             'datos_despues' => null,
-            'descripcion' => 'Clave temporal cambiada desde la app móvil.',
+            'descripcion' => 'Clave temporal cambiada por una propia.',
         ]);
 
         return ApiResponse::exito('Contraseña actualizada correctamente.');

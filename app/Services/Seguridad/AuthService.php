@@ -8,29 +8,27 @@ use App\Services\Auditoria\AuditoriaServicio;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AuthService
 {
+    public const PATRON_IDENTIFICADOR = '/^(?:[0-9]{8,20}|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$/';
+
     public function __construct(private readonly AuditoriaServicio $auditoria) {}
 
     public function intentarLogin(string $identificador, string $password): ?array
     {
         $valor = mb_strtolower(trim($identificador));
-        $usuarios = str_contains($valor, '@')
-            ? User::query()->whereRaw('LOWER(TRIM(email)) = ?', [$valor])->limit(2)->get()
-            : User::query()->where(function ($query) use ($valor): void {
-                $query->where('cedula', $valor)
-                    ->orWhereIn('persona_id', DB::table('personas.personas')
-                        ->select('id')
-                        ->where('identificacion', $valor));
-            })->limit(2)->get();
-
-        // Rechazar identificaciones duplicadas en vez de autenticar una cuenta arbitraria.
-        $usuario = $usuarios->count() === 1 ? $usuarios->first() : null;
+        $usuario = $this->buscarPorIdentificador($valor);
 
         if (! $usuario || ! Hash::check($password, $usuario->password) || ! $this->usuarioHabilitado($usuario)) {
             $this->auditoria->registrarAcceso($usuario?->id, $valor, 'LOGIN_FALLIDO', ! $usuario ? 'Usuario no encontrado o identificador ambiguo.' : 'Credenciales inválidas o usuario deshabilitado.');
             return null;
+        }
+
+        if ($usuario->requiere_cambio_password && $usuario->clave_temporal_expira_at?->isPast()) {
+            $this->auditoria->registrarAcceso($usuario->id, $valor, 'LOGIN_FALLIDO', 'Clave temporal vencida.');
+            throw ValidationException::withMessages(['identificador' => 'Tu clave temporal venció. Pide una nueva a un administrador.']);
         }
 
         $this->auditoria->registrarAcceso($usuario->id, $usuario->email, 'LOGIN');
@@ -56,6 +54,29 @@ class AuthService
         if ($usuario) {
             $this->auditoria->registrarAcceso($usuario->id, $usuario->email, 'LOGOUT');
         }
+    }
+
+    /** Cuenta activa de esa cédula o correo; null si no existe o es ambigua. */
+    public function cuentaActiva(string $identificador): ?User
+    {
+        $usuario = $this->buscarPorIdentificador(mb_strtolower(trim($identificador)));
+
+        return $usuario && (int) $usuario->usr_estado === 1 ? $usuario : null;
+    }
+
+    private function buscarPorIdentificador(string $valor): ?User
+    {
+        $usuarios = str_contains($valor, '@')
+            ? User::query()->whereRaw('LOWER(TRIM(email)) = ?', [$valor])->limit(2)->get()
+            : User::query()->where(function ($query) use ($valor): void {
+                $query->where('cedula', $valor)
+                    ->orWhereIn('persona_id', DB::table('personas.personas')
+                        ->select('id')
+                        ->where('identificacion', $valor));
+            })->limit(2)->get();
+
+        // Rechazar identificaciones duplicadas en vez de autenticar una cuenta arbitraria.
+        return $usuarios->count() === 1 ? $usuarios->first() : null;
     }
 
     private function usuarioHabilitado(User $usuario): bool

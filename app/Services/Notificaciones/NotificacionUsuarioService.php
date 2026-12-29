@@ -79,7 +79,20 @@ class NotificacionUsuarioService
         return $id;
     }
 
-    public function solicitarRestablecimiento(User $usuario, ?int $solicitadoPor = null): int
+    /**
+     * Lo pide cualquiera desde «¿Olvidaste tu contraseña?», sin sesión: no cierra las sesiones
+     * abiertas y no repite el envío si ya hay uno reciente.
+     */
+    public function solicitarEnlacePropio(User $usuario): void
+    {
+        $reciente = DB::table('notificaciones.notificaciones')->where('usuario_id', $usuario->id)->where('tipo', 'RESTABLECIMIENTO_CLAVE')
+            ->where('created_at', '>', now()->subMinutes(5))->exists();
+        if (! $reciente) {
+            $this->solicitarRestablecimiento($usuario, null, false);
+        }
+    }
+
+    public function solicitarRestablecimiento(User $usuario, ?int $solicitadoPor = null, bool $cerrarSesiones = true): int
     {
         if (! filter_var($usuario->email, FILTER_VALIDATE_EMAIL)) {
             throw new \RuntimeException('El usuario no tiene un correo válido.');
@@ -89,7 +102,9 @@ class NotificacionUsuarioService
             throw new \RuntimeException('No existe una plantilla activa de restablecimiento de contraseña.');
         }
         DB::table('notificaciones.tokens_activacion')->where('usuario_id', $usuario->id)->whereNull('usado_at')->update(['invalidado_at' => now(), 'updated_at' => now()]);
-        DB::table('seguridad.tokens_acceso')->where('id_usuario', $usuario->id)->delete();
+        if ($cerrarSesiones) {
+            DB::table('seguridad.tokens_acceso')->where('id_usuario', $usuario->id)->delete();
+        }
         $id = DB::table('notificaciones.notificaciones')->insertGetId(['usuario_id' => $usuario->id, 'plantilla_id' => $plantilla->id, 'tipo' => 'RESTABLECIMIENTO_CLAVE', 'estado' => 'EN_COLA', 'correo_destino' => $usuario->email, 'solicitado_por' => $solicitadoPor, 'encolado_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
         EnviarNotificacionUsuarioJob::dispatch($id)->onConnection('database')->afterCommit();
 

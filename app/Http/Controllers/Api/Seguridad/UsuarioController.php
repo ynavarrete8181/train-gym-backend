@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Institucional\ContextoOperativoService;
 use App\Services\Institucional\EstructuraInstitucionalService;
 use App\Services\Notificaciones\NotificacionUsuarioService;
+use App\Services\Seguridad\ClaveTemporalService;
 use App\Services\Seguridad\UsuarioService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -226,6 +227,12 @@ class UsuarioController extends Controller
         $this->notificacionService->solicitarRestablecimiento($usuario, $request->user()?->id);
 
         return ApiResponse::exito('Se programó el correo para restablecer la contraseña.', codigo: 202);
+    }
+
+    public function generarClaveTemporal(Request $request, User $usuario, ClaveTemporalService $claves): JsonResponse
+    {
+        return ApiResponse::exito('Clave temporal generada.', $claves->generar($usuario, $request->user()), codigo: 201)
+            ->header('Cache-Control', 'no-store');
     }
 
     public function funciones(User $usuario): JsonResponse

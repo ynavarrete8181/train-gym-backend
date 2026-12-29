@@ -78,6 +78,8 @@ Route::middleware('base.auth')->prefix('seguridad')->group(function (): void {
         Route::put('/usuarios/{usuario}', [UsuarioController::class, 'update'])->name('base.seguridad.usuarios.update');
         Route::patch('/usuarios/{usuario}/estado', [UsuarioController::class, 'cambiarEstado'])->name('base.seguridad.usuarios.estado');
         Route::post('/usuarios/{usuario}/restablecer-clave', [UsuarioController::class, 'restablecerClave'])->name('base.seguridad.usuarios.restablecer-clave');
+        Route::post('/usuarios/{usuario}/clave-temporal', [UsuarioController::class, 'generarClaveTemporal'])
+            ->middleware('throttle:20,1,clave-temporal')->name('base.seguridad.usuarios.clave-temporal');
         Route::put('/usuarios/{usuario}/funciones', [UsuarioController::class, 'guardarFunciones'])->name('base.seguridad.usuarios.funciones.guardar');
         Route::post('/usuarios/{usuario}/sincronizar-rol', [UsuarioController::class, 'sincronizarFuncionesRol'])->name('base.seguridad.usuarios.sincronizar-rol');
     });

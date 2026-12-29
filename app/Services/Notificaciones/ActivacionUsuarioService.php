@@ -66,7 +66,7 @@ class ActivacionUsuarioService
             }
 
             $usuario = User::findOrFail($registro->usuario_id);
-            $usuario->update(['password' => Hash::make($password), 'email_verified_at' => now()]);
+            $usuario->update(['password' => Hash::make($password), 'email_verified_at' => now()] + User::SIN_CLAVE_TEMPORAL);
             DB::table('seguridad.tokens_acceso')->where('id_usuario', $usuario->id)->delete();
             DB::table('notificaciones.tokens_activacion')->where('id', $registro->id)->update(['usado_at' => now(), 'updated_at' => now()]);
             DB::table('notificaciones.tokens_activacion')

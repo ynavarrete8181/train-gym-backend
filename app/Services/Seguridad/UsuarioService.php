@@ -178,7 +178,7 @@ class UsuarioService
 
     public function cambiarClave(User $usuario, string $password): void
     {
-        $usuario->update(['password' => Hash::make($password)]);
+        $usuario->update(['password' => Hash::make($password)] + User::SIN_CLAVE_TEMPORAL);
         DB::table('seguridad.tokens_acceso')->where('id_usuario', $usuario->id)->delete();
         $this->auditar('seguridad', 'ACTUALIZAR', 'seguridad.users', $usuario->id, null, null, 'Contraseña actualizada.');
     }

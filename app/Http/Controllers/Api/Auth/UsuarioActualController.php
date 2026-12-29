@@ -28,6 +28,7 @@ class UsuarioActualController extends Controller
                 'email' => $usuario->email,
                 'cedula' => $usuario->cedula,
                 'usr_tipo' => $usuario->usr_tipo,
+                'requiere_cambio_password' => (bool) $usuario->requiere_cambio_password,
                 'rol_nombre' => $rol,
             ],
             'menuItems' => $this->menuService->obtenerMenuUsuario($usuario),

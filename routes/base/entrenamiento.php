@@ -1,16 +1,31 @@
 <?php
 
 use App\Http\Controllers\Api\Entrenamiento\Web\EntrenamientoControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PlanificacionControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PizarraPublicadaControlador;
+use App\Http\Controllers\Api\Entrenamiento\Web\PruebaRmControlador;
 use App\Http\Controllers\Api\Entrenamiento\Web\PruebasRendimientoControlador;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): void {
+    // Planificación: todos los deportistas y quién ejecuta el plan de cada uno.
+    Route::middleware(['base.permiso:ENTRENAMIENTO-PLANIFICACION'])->group(function (): void {
+        Route::get('planificacion/deportistas', [PlanificacionControlador::class, 'deportistas'])->name('entrenamiento.planificacion.deportistas');
+        Route::put('planificacion/deportistas/{id}/entrenador', [PlanificacionControlador::class, 'asignarEntrenador'])->whereNumber('id')->name('entrenamiento.planificacion.entrenador');
+        Route::post('planificacion/deportistas/{id}/pretemporada', [PlanificacionControlador::class, 'crearPretemporada'])->whereNumber('id')->name('entrenamiento.planificacion.pretemporada');
+        // Quien planifica decide qué rutinas modelo están en la pizarra de cada sede.
+        Route::put('pizarra-publicada', [PizarraPublicadaControlador::class, 'publicar'])->name('entrenamiento.pizarra-publicada.update');
+    });
+
     Route::get('sesiones', [EntrenamientoControlador::class, 'sesiones'])
         ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
         ->name('entrenamiento.sesiones.index');
     Route::get('pizarra', [EntrenamientoControlador::class, 'pizarra'])
         ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
         ->name('entrenamiento.pizarra');
+    Route::get('pizarra-publicada', [PizarraPublicadaControlador::class, 'mostrar'])
+        ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
+        ->name('entrenamiento.pizarra-publicada');
     Route::get('pizarra-general', [EntrenamientoControlador::class, 'pizarraGeneral'])
         ->middleware('base.permiso:ENTRENAMIENTO-SESIONES')
         ->name('entrenamiento.pizarra-general');
@@ -54,6 +69,7 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
     Route::middleware(['base.permiso:ENTRENAMIENTO-RUTINAS'])->group(function (): void {
         Route::put('planes/{id}/rutina/dia', [EntrenamientoControlador::class, 'guardarDiaRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.dia');
         Route::post('planes/{id}/rutina/copiar', [EntrenamientoControlador::class, 'copiarRutina'])->whereNumber('id')->name('entrenamiento.planes.rutina.copiar');
+        Route::post('planes/{id}/duplicar', [EntrenamientoControlador::class, 'duplicarPlan'])->whereNumber('id')->name('entrenamiento.planes.duplicar');
 
         // Rutinas modelo por membresía y sexo.
         Route::get('rutinas-modelo', [EntrenamientoControlador::class, 'modelos'])->name('entrenamiento.rutinas-modelo.index');
@@ -80,6 +96,9 @@ Route::middleware(['base.auth'])->prefix('entrenamiento')->group(function (): vo
         ->middleware('base.permiso:ENTRENAMIENTO-RM,GIMNASIO-DEPORTISTAS')
         ->name('entrenamiento.rm.ultimos');
     Route::middleware(['base.permiso:ENTRENAMIENTO-RM'])->group(function (): void {
+        // Varios ejercicios de una vez (RM inicial o prueba de fin de mes) y su evolución.
+        Route::get('deportistas/{id}/rm', [PruebaRmControlador::class, 'evolucion'])->whereNumber('id')->name('entrenamiento.rm.evolucion');
+        Route::post('deportistas/{id}/rm', [PruebaRmControlador::class, 'guardar'])->whereNumber('id')->name('entrenamiento.rm.prueba');
         Route::post('registros-rm', [EntrenamientoControlador::class, 'guardarRm'])->name('entrenamiento.rm.store');
         Route::put('registros-rm/{id}', [EntrenamientoControlador::class, 'guardarRm'])->name('entrenamiento.rm.update');
     });

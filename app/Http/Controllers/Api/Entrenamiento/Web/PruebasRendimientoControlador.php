@@ -22,27 +22,13 @@ class PruebasRendimientoControlador extends Controller
     private function autorizar(Request $request, int $id): void
     {
         abort_unless(DB::table('clientes.deportistas')->where('id',$id)->exists(),404);
-        $rol = DB::table('seguridad.cpu_userrole')->where('id_userrole',$request->user()->usr_tipo)->value('role');
-        if ($rol === 'ENTRENADOR') {
-            abort_unless(DB::table('entrenamiento.asignaciones_entrenador_cliente as a')
-                ->join('entrenamiento.entrenadores as e','e.id','=','a.entrenador_id')
-                ->where('a.deportista_id',$id)->where('e.usuario_id',$request->user()->id)
-                ->where('a.estado','ACTIVO')->exists(),403);
-        }
+        app(\App\Services\Equipo\AlcanceEntrenadorServicio::class)->autorizar($request->user(), $id);
     }
 
     public function deportistas(Request $request)
     {
-        $rol = DB::table('seguridad.cpu_userrole')->where('id_userrole',$request->user()->usr_tipo)->value('role');
         $q = DB::table('clientes.deportistas as d')->join('personas.personas as p','p.id','=','d.persona_id');
-        if ($rol === 'ENTRENADOR') {
-            $q->whereExists(function ($sub) use ($request) {
-                $sub->selectRaw('1')->from('entrenamiento.asignaciones_entrenador_cliente as a')
-                    ->join('entrenamiento.entrenadores as e','e.id','=','a.entrenador_id')
-                    ->whereColumn('a.deportista_id','d.id')->where('e.usuario_id',$request->user()->id)
-                    ->where('a.estado','ACTIVO');
-            });
-        }
+        app(\App\Services\Equipo\AlcanceEntrenadorServicio::class)->limitar($q, $request->user(), 'd.id');
         $funciones = DB::table('seguridad.cpu_userfunction')
             ->where('id_users', $request->user()->id)->where('activo', true)
             ->whereIn('id_menu', [

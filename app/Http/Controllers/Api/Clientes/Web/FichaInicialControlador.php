@@ -21,14 +21,7 @@ class FichaInicialControlador extends Controller
             ) || in_array($rol, ['SUPERADMINISTRADOR', 'ADMINISTRADOR', 'ENTRENADOR'], true),
             403
         );
-        if ($rol === 'ENTRENADOR') {
-            $asignado = DB::table('entrenamiento.asignaciones_entrenador_cliente')
-                ->join('entrenamiento.entrenadores as e', 'e.id', '=', 'entrenamiento.asignaciones_entrenador_cliente.entrenador_id')
-                ->where('entrenamiento.asignaciones_entrenador_cliente.deportista_id', $deportistaId)
-                ->where('e.usuario_id', $user->id)
-                ->where('entrenamiento.asignaciones_entrenador_cliente.estado', 'ACTIVO')->exists();
-            abort_unless($asignado, 403, 'Solo puedes registrar fichas de tus deportistas asignados.');
-        }
+        app(\App\Services\Equipo\AlcanceEntrenadorServicio::class)->autorizar($user, $deportistaId);
     }
 
     public function mostrar(Request $request, int $id)

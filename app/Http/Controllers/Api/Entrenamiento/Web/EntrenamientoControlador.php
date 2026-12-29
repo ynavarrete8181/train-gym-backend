@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\Entrenamiento\Web;
 
 use App\Http\Controllers\Controller;
+use App\Services\Entrenamiento\DuplicarPlanServicio;
 use App\Services\Entrenamiento\EntrenamientoServicio;
+use App\Services\Equipo\AlcanceEntrenadorServicio;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +15,21 @@ use Illuminate\Validation\ValidationException;
 
 class EntrenamientoControlador extends Controller
 {
-    public function __construct(private readonly EntrenamientoServicio $entrenamiento) {}
+    public function __construct(private readonly EntrenamientoServicio $entrenamiento, private readonly AlcanceEntrenadorServicio $alcance) {}
+
+    /** Los planes personales solo los ve quien planifica y quien entrena a esa persona. */
+    private function limitar(): \Closure
+    {
+        return fn ($consulta, string $columna) => $this->alcance->limitar($consulta, request()->user(), $columna);
+    }
+
+    private function autorizarPlan(int $planId): void
+    {
+        $deportistaId = DB::table('entrenamiento.planes')->where('id', $planId)->value('cliente_id');
+        if ($deportistaId) {
+            $this->alcance->autorizar(request()->user(), (int) $deportistaId);
+        }
+    }
 
     public function ejercicios(Request $request)
     {
@@ -22,18 +38,20 @@ class EntrenamientoControlador extends Controller
 
     public function sesiones(Request $request)
     {
-        return $this->respuestaPaginada('Sesiones de entrenamiento consultadas.', $this->entrenamiento->listarSesiones($request->all()));
+        return $this->respuestaPaginada('Sesiones de entrenamiento consultadas.', $this->entrenamiento->listarSesiones($request->all(), $this->limitar()));
     }
 
     public function pizarra(Request $request)
     {
         $datos = $request->validate([
             'plan_id' => 'required|integer|exists:pgsql.entrenamiento.planes,id',
-            'semana' => 'required|integer|min:1|max:52',
+            'semana' => 'nullable|integer|min:1|max:52',
             'dia' => 'required|in:LUNES,MARTES,MIERCOLES,JUEVES,VIERNES,SABADO,DOMINGO',
         ]);
 
-        return ApiResponse::exito('Pizarra de entrenamiento consultada.', $this->entrenamiento->obtenerPizarra((int) $datos['plan_id'], (int) $datos['semana'], $datos['dia']));
+        $this->autorizarPlan((int) $datos['plan_id']);
+
+        return ApiResponse::exito('Pizarra de entrenamiento consultada.', $this->entrenamiento->obtenerPizarra((int) $datos['plan_id'], isset($datos['semana']) ? (int) $datos['semana'] : null, $datos['dia']));
     }
 
     public function pizarraGeneral(Request $request)
@@ -85,7 +103,15 @@ class EntrenamientoControlador extends Controller
             'tipo_entrenamiento' => ['nullable', 'string', Rule::in(config('entrenamiento.tipos_entrenamiento'))],
             'instrucciones' => 'nullable|string',
             'url_recurso' => ['nullable', 'url', 'max:2000', 'regex:/^https:\/\//i'],
+            'mide_rm' => 'sometimes|boolean',
             'activo' => 'boolean',
+        ], [
+            'nombre.required' => 'Escribe el nombre del ejercicio.',
+            'nombre.unique' => 'Ya existe un ejercicio con ese nombre.',
+            'grupo_muscular.*' => 'Elige un grupo muscular de la lista.',
+            'equipamiento.*' => 'Elige un equipamiento de la lista.',
+            'tipo_entrenamiento.*' => 'Elige un tipo de entrenamiento de la lista.',
+            'url_recurso.*' => 'El enlace del video debe empezar con https://.',
         ]);
 
         $anterior = $id ? DB::table('entrenamiento.ejercicios')->where('id', $id)->first() : null;
@@ -133,7 +159,7 @@ class EntrenamientoControlador extends Controller
 
     public function planes(Request $request)
     {
-        return $this->respuestaPaginada('Planes consultados.', $this->entrenamiento->listarPlanes($request->all()));
+        return $this->respuestaPaginada('Planes consultados.', $this->entrenamiento->listarPlanes($request->all(), $this->limitar()));
     }
 
     public function guardarPlan(Request $request, ?int $id = null)
@@ -142,6 +168,7 @@ class EntrenamientoControlador extends Controller
             'cliente_id' => 'required|exists:pgsql.clientes.deportistas,id',
             'entrenador_id' => 'nullable|exists:pgsql.seguridad.users,id',
             'nombre' => 'required|string|max:150',
+            'sistema' => ['sometimes', 'nullable', Rule::in(config('entrenamiento.sistemas'))],
             'objetivo' => 'nullable|string',
             'fecha_inicio' => 'required|date',
             'fecha_fin' => 'nullable|date|after_or_equal:fecha_inicio',
@@ -149,17 +176,27 @@ class EntrenamientoControlador extends Controller
             'observaciones' => 'nullable|string',
         ]);
 
+        $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+        $id && $this->autorizarPlan($id);
+        // Una pretemporada siempre tiene fecha de fin: es lo que devuelve al deportista a su plan.
+        if ($id && empty($datos['fecha_fin']) && DB::table('entrenamiento.planes')->where('id', $id)->value('es_pretemporada')) {
+            throw ValidationException::withMessages(['fecha_fin' => 'La pretemporada necesita una fecha de fin.']);
+        }
+
         return ApiResponse::exito('Plan guardado correctamente.', (array) $this->entrenamiento->guardarPlan($datos, $id), [], $id ? 200 : 201);
     }
 
     /** Editor «Armar rutina»: todas las filas del plan o de la rutina modelo. */
     public function rutinaDelPlan(int $id)
     {
+        $this->autorizarPlan($id);
+
         return ApiResponse::exito('Rutina del plan consultada.', $this->entrenamiento->rutinaDelPlan($id));
     }
 
     public function guardarDiaRutina(Request $request, int $id)
     {
+        $this->autorizarPlan($id);
         $datos = $request->validate([
             'semana' => 'required|integer|min:1|max:52',
             'dia' => 'required|in:'.implode(',', EntrenamientoServicio::DIAS),
@@ -173,7 +210,27 @@ class EntrenamientoControlador extends Controller
             'ejercicios.*.carga_objetivo' => 'nullable|numeric|min:0|max:1000',
             'ejercicios.*.descanso_segundos' => 'nullable|integer|min:0|max:3600',
             'ejercicios.*.notas' => 'nullable|string|max:500',
+            'ejercicios.*.series_detalle' => 'nullable|array|max:20',
+            'ejercicios.*.series_detalle.*' => 'array',
+            'ejercicios.*.series_detalle.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.series_detalle.*.carga' => 'nullable|numeric|min:0|max:1000',
+            'ejercicios.*.transferencias' => 'sometimes|array|max:5',
+            'ejercicios.*.transferencias.*.ejercicio_id' => 'required|integer|exists:pgsql.entrenamiento.ejercicios,id',
+            'ejercicios.*.transferencias.*.modo_aplicacion' => 'nullable|in:DESPUES_DE_SERIE,AL_TERMINAR',
+            'ejercicios.*.transferencias.*.repeticiones' => 'nullable|string|max:50',
+            'ejercicios.*.transferencias.*.tiempo_segundos' => 'nullable|integer|min:1|max:3600',
+            'ejercicios.*.transferencias.*.distancia_metros' => 'nullable|numeric|gt:0|max:10000',
+            'ejercicios.*.transferencias.*.observaciones' => 'nullable|string|max:500',
         ]);
+        foreach ($datos['ejercicios'] as $i => $fila) {
+            $transferencias = collect($fila['transferencias'] ?? []);
+            if ($transferencias->pluck('ejercicio_id')->duplicates()->isNotEmpty()) {
+                throw ValidationException::withMessages(["ejercicios.$i.transferencias" => 'Fila '.($i + 1).': no repitas el mismo ejercicio de transferencia.']);
+            }
+            if ($transferencias->contains(fn ($t) => blank($t['repeticiones'] ?? null) && blank($t['tiempo_segundos'] ?? null) && blank($t['distancia_metros'] ?? null))) {
+                throw ValidationException::withMessages(["ejercicios.$i.transferencias" => 'Fila '.($i + 1).': indica cuántas repeticiones, segundos o metros lleva la transferencia.']);
+            }
+        }
         $this->validarCargas($datos['ejercicios']);
 
         return ApiResponse::exito('Día guardado.', $this->entrenamiento->guardarDiaRutina($id, (int) $datos['semana'], $datos['dia'], $datos['ejercicios']));
@@ -181,6 +238,7 @@ class EntrenamientoControlador extends Controller
 
     public function copiarRutina(Request $request, int $id)
     {
+        $this->autorizarPlan($id);
         $datos = $request->validate([
             'semana_origen' => 'required|integer|min:1|max:52',
             'dia_origen' => 'nullable|in:'.implode(',', EntrenamientoServicio::DIAS),
@@ -213,11 +271,13 @@ class EntrenamientoControlador extends Controller
     {
         $datos = $request->validate([
             'nombre' => 'required|string|max:150',
-            'membresia_plan_id' => 'required|integer|exists:pgsql.membresias.planes,id',
+            'membresia_plan_id' => 'nullable|integer|exists:pgsql.membresias.planes,id',
             'genero' => 'nullable|in:FEMENINO,MASCULINO',
+            'sistema' => ['sometimes', 'nullable', Rule::in(config('entrenamiento.sistemas'))],
             'objetivo' => 'nullable|string|max:1000',
             'observaciones' => 'nullable|string|max:1000',
             'estado' => 'required|in:BORRADOR,ACTIVO,PAUSADO',
+            'fecha_inicio' => 'nullable|date_format:Y-m-d',
         ]);
 
         return ApiResponse::exito('Rutina modelo guardada.', (array) $this->entrenamiento->guardarModelo($datos, $id), [], $id ? 200 : 201);
@@ -231,26 +291,47 @@ class EntrenamientoControlador extends Controller
             'entrenador_id' => 'nullable|integer|exists:pgsql.seguridad.users,id',
         ]);
 
+        $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+
         return ApiResponse::exito('Rutina copiada al plan del cliente.', (array) $this->entrenamiento->asignarModelo($id, (int) $datos['cliente_id'], $datos['fecha_inicio'], $datos['entrenador_id'] ?? null), [], 201);
+    }
+
+    /** Copia completa de una rutina modelo, un plan personalizado o una pretemporada. */
+    public function duplicarPlan(Request $request, int $id, DuplicarPlanServicio $duplicador)
+    {
+        $this->autorizarPlan($id);
+        $datos = $request->validate([
+            'destino' => ['required', Rule::in(DuplicarPlanServicio::DESTINOS)],
+            'nombre' => 'required|string|max:150',
+            'fecha_inicio' => 'required|date_format:Y-m-d',
+            'cliente_id' => 'nullable|required_if:destino,PERSONAL,PRETEMPORADA|integer|exists:pgsql.clientes.deportistas,id',
+            'entrenador_id' => 'nullable|integer|exists:pgsql.seguridad.users,id',
+        ], ['cliente_id.required_if' => 'Elige para qué deportista es la copia.']);
+        if (in_array($datos['destino'], ['PERSONAL', 'PRETEMPORADA'], true)) {
+            $this->alcance->autorizar($request->user(), (int) $datos['cliente_id']);
+        }
+
+        return ApiResponse::exito('Rutina duplicada.', (array) $duplicador->duplicar($id, $datos), [], 201);
     }
 
     private function validarCargas(array $ejercicios): void
     {
         foreach ($ejercicios as $i => $fila) {
-            $carga = $fila['carga_objetivo'] ?? null;
-            if ($carga === null || $carga === '') {
-                continue;
-            }
             $tope = match ($fila['tipo_carga']) { 'PORCENTAJE_RM' => 100, 'RPE' => 10, default => 1000 };
-            if ((float) $carga > $tope) {
-                throw ValidationException::withMessages(["ejercicios.$i.carga_objetivo" => "Fila ".($i + 1).": la carga no puede pasar de {$tope}."]);
+            if ((float) ($fila['carga_objetivo'] ?? 0) > $tope) {
+                throw ValidationException::withMessages(["ejercicios.$i.carga_objetivo" => 'Fila '.($i + 1).": la carga no puede pasar de {$tope}."]);
+            }
+            foreach ($fila['series_detalle'] ?? [] as $n => $serie) {
+                if ((float) ($serie['carga'] ?? 0) > $tope) {
+                    throw ValidationException::withMessages(["ejercicios.$i.series_detalle.$n.carga" => 'Fila '.($i + 1).', serie '.($n + 1).": la carga no puede pasar de {$tope}."]);
+                }
             }
         }
     }
 
     public function rutinas(Request $request)
     {
-        return $this->respuestaPaginada('Rutinas consultadas.', $this->entrenamiento->listarRutinas($request->all()));
+        return $this->respuestaPaginada('Rutinas consultadas.', $this->entrenamiento->listarRutinas($request->all(), $this->limitar()));
     }
 
     public function guardarRutina(Request $request, ?int $id = null)
@@ -270,6 +351,9 @@ class EntrenamientoControlador extends Controller
             'notas' => 'nullable|string',
         ]);
 
+        $this->autorizarPlan((int) $datos['plan_id']);
+        $id && $this->autorizarPlan((int) DB::table('entrenamiento.rutinas')->where('id', $id)->value('plan_id'));
+
         return ApiResponse::exito('Rutina guardada correctamente.', (array) $this->entrenamiento->guardarRutina($datos, $id), [], $id ? 200 : 201);
     }
 
@@ -283,27 +367,13 @@ class EntrenamientoControlador extends Controller
         $datos = $request->validate([
             'cliente_id' => 'required|exists:pgsql.clientes.deportistas,id',
             'ejercicio_id' => 'required|exists:pgsql.entrenamiento.ejercicios,id',
-            'tipo_registro' => 'required|string|in:DIRECTO,ESTIMADO',
+            'tipo_registro' => 'required|string|in:INICIAL,DIRECTO,ESTIMADO',
             'peso' => 'required|numeric|gt:0|lte:1000',
             'repeticiones' => 'nullable|integer|min:1|max:10',
             'rm_estimado' => 'nullable|numeric',
             'fecha_registro' => 'required|date',
             'observaciones' => 'nullable|string',
         ]);
-
-        if ($datos['tipo_registro'] === 'ESTIMADO') {
-            if (empty($datos['repeticiones'])) {
-                throw ValidationException::withMessages(['repeticiones' => 'Indica de 1 a 10 repeticiones para estimar la RM.']);
-            }
-            // Fórmula de Epley: aproximación para series submáximas (1 a 10 repeticiones).
-            $datos['rm_estimado'] = round((float) $datos['peso'] * (1 + $datos['repeticiones'] / 30), 2);
-        } else {
-            if (isset($datos['repeticiones']) && $datos['repeticiones'] !== 1) {
-                throw ValidationException::withMessages(['repeticiones' => 'La 1RM directa requiere una repetición.']);
-            }
-            $datos['repeticiones'] = 1;
-            $datos['rm_estimado'] = (float) $datos['peso'];
-        }
 
         return ApiResponse::exito('Registro RM guardado correctamente.', (array) $this->entrenamiento->guardarRm($datos, $id), [], $id ? 200 : 201);
     }
@@ -346,8 +416,8 @@ class EntrenamientoControlador extends Controller
             'por_pagina' => $paginador->perPage(),
             'total' => $paginador->total(),
             'ultima_pagina' => $paginador->lastPage(),
-            'opciones_filtro' => $this->entrenamiento->opcionesFiltro(),
-            'catalogos' => $this->entrenamiento->catalogos(),
+            'opciones_filtro' => $this->entrenamiento->opcionesFiltro($this->limitar()),
+            'catalogos' => $this->entrenamiento->catalogos($this->limitar()),
         ]);
     }
 }

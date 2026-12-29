@@ -14,7 +14,7 @@ class MiActividadController extends Controller
         $id = $this->deportistaId($request);
         $datos = $id ? DB::table('entrenamiento.rm_registros as rm')
             ->join('entrenamiento.ejercicios as e', 'e.id', '=', 'rm.ejercicio_id')
-            ->where('rm.cliente_id', $id)->orderByDesc('rm.fecha_registro')->orderBy('e.nombre')
+            ->where('rm.cliente_id', $id)->orderByDesc('rm.fecha_registro')->orderByDesc('rm.id')
             ->get(['rm.id', 'e.nombre as ejercicio', 'e.grupo_muscular', 'e.equipamiento', 'e.url_recurso', 'e.video_path', 'rm.tipo_registro', 'rm.peso', 'rm.repeticiones', 'rm.repeticiones as repeticiones_usadas', 'rm.rm_estimado', 'rm.fecha_registro', 'rm.observaciones'])
             ->map(function ($rm): array {
                 $estimado = (float) $rm->rm_estimado;
@@ -84,7 +84,8 @@ class MiActividadController extends Controller
         $totalSemanas = (int) DB::table('entrenamiento.rutinas as r')->join('entrenamiento.planes as p', 'p.id', '=', 'r.plan_id')
             ->where('p.cliente_id', $id)->where('p.estado', 'ACTIVO')->max('r.semana');
         // Sin plan propio: las semanas de la rutina modelo que le toca.
-        $totalSemanas = $totalSemanas ?: (int) (app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->modeloParaCliente((int) $id)?->total_semanas ?? 0);
+        $totalSemanas = $totalSemanas ?: (int) (app(\App\Services\Entrenamiento\EntrenamientoServicio::class)->modeloParaCliente((int) $id)?->total_semanas
+            ?? app(\App\Services\Entrenamiento\PizarraPublicadaServicio::class)->paraDeportista((int) $id)->max('total_semanas') ?? 0);
 
         return response()->json(['totalWeeks' => max(1, $totalSemanas), 'performance' => $performance]);
     }

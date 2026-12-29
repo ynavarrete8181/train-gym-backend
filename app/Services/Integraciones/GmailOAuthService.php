@@ -2,6 +2,7 @@
 
 namespace App\Services\Integraciones;
 
+use DomainException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,8 @@ use RuntimeException;
 class GmailOAuthService
 {
     private const CODIGO = 'GMAIL_API_OAUTH';
+
+    private const PERMISO_ENVIO = 'https://www.googleapis.com/auth/gmail.send';
 
     private function perfil(): ?object
     {
@@ -62,7 +65,7 @@ class GmailOAuthService
             'client_id' => $datos['client_id'],
             'redirect_uri' => $this->redirectUri(),
             'response_type' => 'code',
-            'scope' => 'openid email https://www.googleapis.com/auth/gmail.send',
+            'scope' => 'openid email '.self::PERMISO_ENVIO,
             'access_type' => 'offline',
             'prompt' => 'consent',
             'state' => $state,
@@ -82,10 +85,14 @@ class GmailOAuthService
             'grant_type' => 'authorization_code',
         ]);
         if (! $respuesta->successful() || ! $respuesta->json('refresh_token')) throw new RuntimeException('Google no entregó una autorización permanente de Gmail.');
+        // Google deja aceptar sin marcar la casilla de envío: sin ese permiso todo correo fallaría después.
+        if (! in_array(self::PERMISO_ENVIO, explode(' ', (string) $respuesta->json('scope')), true)) {
+            throw new DomainException('Falta el permiso para enviar correos. Vuelve a Integraciones, pulsa «Conectar con Google» y marca la casilla «Enviar correo electrónico en tu nombre».');
+        }
         $token = $respuesta->json('access_token');
         $perfil = Http::withToken($token)->connectTimeout(5)->timeout(15)->get('https://openidconnect.googleapis.com/v1/userinfo');
         if (! $perfil->successful() || strcasecmp((string) $perfil->json('email'), (string) ($datos['sender'] ?? '')) !== 0) {
-            throw new RuntimeException('La cuenta de Google autorizada no coincide con el remitente configurado.');
+            throw new DomainException('La cuenta de Google autorizada no coincide con el remitente configurado.');
         }
         $datos['refresh_token'] = $respuesta->json('refresh_token');
         $this->guardar($datos, (int) $sesion['usuario_id']);

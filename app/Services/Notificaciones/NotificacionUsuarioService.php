@@ -81,12 +81,12 @@ class NotificacionUsuarioService
 
     /**
      * Lo pide cualquiera desde «¿Olvidaste tu contraseña?», sin sesión: no cierra las sesiones
-     * abiertas y no repite el envío si ya hay uno reciente.
+     * abiertas y no repite el envío si ya hay uno reciente (salvo que haya fallado).
      */
     public function solicitarEnlacePropio(User $usuario): void
     {
         $reciente = DB::table('notificaciones.notificaciones')->where('usuario_id', $usuario->id)->where('tipo', 'RESTABLECIMIENTO_CLAVE')
-            ->where('created_at', '>', now()->subMinutes(5))->exists();
+            ->where('estado', '!=', 'ERROR')->where('created_at', '>', now()->subMinutes(5))->exists();
         if (! $reciente) {
             $this->solicitarRestablecimiento($usuario, null, false);
         }

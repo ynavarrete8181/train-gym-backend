@@ -362,7 +362,7 @@ class CampaniaNotificacionService
         $correo = filter_var($correo, FILTER_VALIDATE_EMAIL) ? $correo : null;
         $nombre = $d['nombre_destinatario'] ?? null;
         $variables = $variablesOriginales ?: json_encode([
-            'nombre_sistema' => config('app.name'),
+            'nombre_sistema' => config('services.revive_mail.nombre'),
             'nombre_destinatario' => $nombre,
             'nombre_usuario' => $nombre,
             'correo_destino' => $correo,

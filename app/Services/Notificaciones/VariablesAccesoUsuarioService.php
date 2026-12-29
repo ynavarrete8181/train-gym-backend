@@ -22,7 +22,7 @@ class VariablesAccesoUsuarioService
         $carreraArea = $unicos('carrera_area') ?: 'Toda la unidad';
 
         return [
-            'nombre_sistema' => config('app.name'), 'nombre_usuario' => $usuario->name,
+            'nombre_sistema' => config('services.revive_mail.nombre'), 'nombre_usuario' => $usuario->name,
             'email_usuario' => $usuario->email, 'cedula_usuario' => $usuario->cedula ?: 'No registrada',
             'roles_usuario' => $rol ?: 'Sin rol asignado', 'sede_usuario' => $unicos('sede') ?: 'No asignada',
             'facultad_direccion_usuario' => $unicos('unidad') ?: 'No asignada',

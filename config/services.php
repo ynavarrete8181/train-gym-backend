@@ -51,6 +51,8 @@ return [
     ],
 
     'revive_mail' => [
+        // Nombre que ven las personas en los correos; no depende de APP_NAME (en Railway decía «Laravel»).
+        'nombre' => env('REVIVE_CORREO_NOMBRE', 'Revive'),
         'transport' => env('REVIVE_CORREO_TRANSPORT', 'GRAPH'),
         // Solo en el .env local: activa el desvío y fija la dirección que recibe todos los correos.
         'modo_desarrollo' => (bool) env('REVIVE_CORREO_MODO_DESARROLLO', false),

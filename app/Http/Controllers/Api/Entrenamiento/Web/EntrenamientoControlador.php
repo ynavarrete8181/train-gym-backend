@@ -105,6 +105,13 @@ class EntrenamientoControlador extends Controller
             'url_recurso' => ['nullable', 'url', 'max:2000', 'regex:/^https:\/\//i'],
             'mide_rm' => 'sometimes|boolean',
             'activo' => 'boolean',
+        ], [
+            'nombre.required' => 'Escribe el nombre del ejercicio.',
+            'nombre.unique' => 'Ya existe un ejercicio con ese nombre.',
+            'grupo_muscular.*' => 'Elige un grupo muscular de la lista.',
+            'equipamiento.*' => 'Elige un equipamiento de la lista.',
+            'tipo_entrenamiento.*' => 'Elige un tipo de entrenamiento de la lista.',
+            'url_recurso.*' => 'El enlace del video debe empezar con https://.',
         ]);
 
         $anterior = $id ? DB::table('entrenamiento.ejercicios')->where('id', $id)->first() : null;

@@ -561,11 +561,69 @@ final class CicloVidaMembresiaServicio
             'modifica_pagos' => false,
             'requiere_reprogramacion_financiera' => $tipo === PoliticaCicloVidaMembresia::FACTURACION,
             'impacto_financiero' => $financiero,
+            'calendario' => $tipo === PoliticaCicloVidaMembresia::TIEMPO
+                ? $this->proyectarCalendario($m, $intervalo['fecha_inicio'], $intervalo['fecha_fin']) : null,
             'retroactiva' => $retroactiva,
             'termina_antes_de_hoy' => $intervalo['fecha_fin'] < $hoy,
             'con_deuda' => $conDeuda,
             'estado_anterior' => strtoupper((string) $m->estado),
         ];
+    }
+
+    private function proyectarCalendario(object $m, string $inicio, string $fin): ?array
+    {
+        $corta = fn ($fecha): string => substr((string) $fecha, 0, 10);
+        $periodos = DB::table('membresias.membresia_periodos')->where('membresia_id', $m->id)
+            ->where('estado', '!=', 'CANCELADO')->orderBy('numero_periodo')->get()
+            ->map(fn ($p) => ['numero' => (int) $p->numero_periodo, 'inicio' => $corta($p->fecha_inicio), 'fin' => $corta($p->fecha_fin)])->all();
+        $cuota = $this->cuotasPorCobrar((int) $m->id, $inicio)->first();
+        $programada = DB::table('membresias.membresia_cuotas')->where('membresia_id', $m->id)->where('estado', 'PROGRAMADA')
+            ->min('fecha_programada_emision');
+
+        return $this->politica->proyectarCalendario($periodos, $inicio, $fin, $corta($m->fecha_fin),
+            $m->dia_pago ? (int) $m->dia_pago : null,
+            $cuota ? ['numero_periodo' => (int) $cuota->numero_periodo, 'vencimiento' => $corta($cuota->fecha_vencimiento),
+                'saldo' => round((float) $cuota->total - (float) $cuota->pagado, 2)] : null,
+            $programada ? $corta($programada) : null);
+    }
+
+    /** Cuotas emitidas sin pago completo cuyo mes empieza desde esa fecha: se corren con la congelación. */
+    private function cuotasPorCobrar(int $id, string $desde): \Illuminate\Support\Collection
+    {
+        return DB::table('membresias.membresia_cuotas as c')
+            ->join('membresias.membresia_periodos as mp', 'mp.id', '=', 'c.periodo_id')
+            ->join('ventas.ventas as v', 'v.id', '=', 'c.venta_id')
+            ->where('c.membresia_id', $id)->where('c.estado', 'EMITIDA')->whereIn('v.estado', ['PENDIENTE', 'PARCIAL'])
+            ->where('mp.fecha_inicio', '>=', $desde)->orderBy('mp.numero_periodo')
+            ->select('c.id', 'c.venta_id', 'c.fecha_programada_emision', 'c.fecha_vencimiento', 'mp.numero_periodo', 'v.total')
+            ->selectRaw("(SELECT COALESCE(SUM(pg.monto), 0) FROM ventas.pagos pg WHERE pg.venta_id = v.id AND pg.estado = 'CONFIRMADO') as pagado")
+            ->get();
+    }
+
+    /**
+     * El mes por cobrar se corrió completo: su cuota vence con él y no figura vencida antes de
+     * tiempo. Cartera se mueve solo si nadie cambió su vencimiento a mano. El monto no cambia.
+     */
+    private function correrVencimientos(int $id, string $desde, int $dias, int $movimientoId, string $motivo): array
+    {
+        $movidas = [];
+        foreach ($this->cuotasPorCobrar($id, $desde) as $cuota) {
+            $anterior = substr((string) $cuota->fecha_vencimiento, 0, 10);
+            $nuevo = CarbonImmutable::parse($anterior)->addDays($dias)->toDateString();
+            DB::table('membresias.membresia_cuotas')->where('id', $cuota->id)
+                ->update(['fecha_vencimiento' => $nuevo, 'updated_at' => now()]);
+            DB::table('cuentas_cobrar.cuentas')->where('venta_id', $cuota->venta_id)->where('estado', 'ABIERTA')
+                ->whereDate('fecha_vencimiento', $anterior)->update(['fecha_vencimiento' => $nuevo, 'updated_at' => now()]);
+            DB::table('membresias.membresia_reprogramaciones')->insert([
+                'membresia_id' => $id, 'movimiento_id' => $movimientoId, 'cuota_id' => $cuota->id,
+                'emision_anterior' => $cuota->fecha_programada_emision, 'emision_nueva' => $cuota->fecha_programada_emision,
+                'vencimiento_anterior' => $anterior, 'vencimiento_nuevo' => $nuevo,
+                'estado' => 'APLICADA', 'motivo' => trim($motivo), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $movidas[] = ['cuota_id' => (int) $cuota->id, 'vencimiento_anterior' => $anterior, 'vencimiento_nuevo' => $nuevo];
+        }
+
+        return $movidas;
     }
 
     /**
@@ -1097,6 +1155,16 @@ final class CicloVidaMembresiaServicio
                 DB::table('membresias.membresia_movimientos')->where('id', $movimientoId)->update([
                     'detalle' => json_encode($detalleFin + ['dia_pago_anterior' => (int) $m->dia_pago, 'dia_pago_nuevo' => $diaPagoNuevo], JSON_THROW_ON_ERROR),
                 ]);
+            }
+            // Antes de mover los períodos: la cuota por cobrar del mes que se corre vence con él.
+            if ($s->tipo === PoliticaCicloVidaMembresia::TIEMPO) {
+                $movidas = $this->correrVencimientos($id, substr((string) $s->fecha_inicio, 0, 10), $dias, $movimientoId, $motivo);
+                if ($movidas) {
+                    $detalleFin = json_decode((string) DB::table('membresias.membresia_movimientos')->where('id', $movimientoId)->value('detalle'), true) ?: [];
+                    DB::table('membresias.membresia_movimientos')->where('id', $movimientoId)->update([
+                        'detalle' => json_encode($detalleFin + ['cuotas_corridas' => $movidas], JSON_THROW_ON_ERROR),
+                    ]);
+                }
             }
             // Desplazar cada tramo pendiente de servicio, sin sobreescribir
             // todas las fechas finales con una misma fecha.

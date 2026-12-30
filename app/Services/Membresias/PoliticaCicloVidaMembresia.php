@@ -165,4 +165,59 @@ final class PoliticaCicloVidaMembresia
         }
         return CarbonImmutable::parse($finOriginal)->addDays($diasReconocidos)->toDateString();
     }
+
+    /**
+     * Cómo queda el calendario al congelar por TIEMPO. Es la misma regla que aplica la
+     * reactivación: cada tramo que empieza o termina desde el inicio de la congelación se corre.
+     *
+     * @param  list<array{numero:int, inicio:string, fin:string}>  $periodos  Vigentes, en orden.
+     * @param  array{numero_periodo:int, vencimiento:string, saldo:float}|null  $porCobrar  Cuota emitida sin pagar.
+     * @param  string|null  $cobroProgramado  Fecha de la próxima cuota aún no emitida: conserva su calendario.
+     */
+    public function proyectarCalendario(array $periodos, string $inicio, string $fin, string $finContrato,
+        ?int $diaPago, ?array $porCobrar = null, ?string $cobroProgramado = null): ?array
+    {
+        $dias = (int) CarbonImmutable::parse($inicio)->diffInDays(CarbonImmutable::parse($fin)) + 1;
+        $mover = fn (string $fecha): string => $fecha >= $inicio
+            ? CarbonImmutable::parse($fecha)->addDays($dias)->toDateString() : $fecha;
+        $nuevos = array_map(fn (array $p): array => $p + [
+            'inicio_nuevo' => $mover($p['inicio']), 'fin_nuevo' => $mover($p['fin']),
+        ], $periodos);
+
+        // El mes que interesa: el que está por cobrar y se corre completo; si no, el del regreso.
+        $regreso = CarbonImmutable::parse($fin)->addDay()->toDateString();
+        $elegido = null;
+        foreach ($nuevos as $p) {
+            if ($porCobrar && $p['numero'] === $porCobrar['numero_periodo'] && $p['inicio_nuevo'] !== $p['inicio']) {
+                $elegido = $p;
+                break;
+            }
+            if ($elegido === null && $p['fin'] >= $inicio && $p['fin_nuevo'] >= $regreso) {
+                $elegido = $p;
+            }
+        }
+        if ($elegido === null) {
+            return null;
+        }
+        $seCorre = $elegido['inicio_nuevo'] !== $elegido['inicio'];
+        $deEseMes = $porCobrar && $porCobrar['numero_periodo'] === $elegido['numero'];
+
+        return [
+            'periodo' => $elegido,
+            'mes_completo' => $seCorre,
+            'siguiente_mes' => CarbonImmutable::parse($elegido['fin_nuevo'])->addDay()->toDateString(),
+            'dia_pago_anterior' => $diaPago,
+            // Con cuotas ya programadas el calendario de cobros no cambia.
+            'dia_pago_nuevo' => $diaPago && $cobroProgramado === null
+                ? (int) CarbonImmutable::parse($finContrato)->addDays($dias + 1)->day : $diaPago,
+            'cobro_programado' => $cobroProgramado,
+            'cuota_por_cobrar' => $deEseMes ? [
+                'saldo' => $porCobrar['saldo'],
+                'vencimiento_anterior' => $porCobrar['vencimiento'],
+                'vencimiento_nuevo' => $seCorre
+                    ? CarbonImmutable::parse($porCobrar['vencimiento'])->addDays($dias)->toDateString()
+                    : $porCobrar['vencimiento'],
+            ] : null,
+        ];
+    }
 }

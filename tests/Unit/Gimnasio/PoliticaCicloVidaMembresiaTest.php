@@ -150,4 +150,47 @@ class PoliticaCicloVidaMembresiaTest extends TestCase
         $this->expectException(ValidationException::class);
         $this->politica->validarCongelacion('PENDIENTE_PAGO', 'TIEMPO', false, false, false);
     }
+
+    private const MESES = [
+        ['numero' => 1, 'inicio' => '2026-11-23', 'fin' => '2026-12-22'],
+        ['numero' => 2, 'inicio' => '2026-12-23', 'fin' => '2027-01-22'],
+    ];
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('semanasCongeladas')]
+    public function test_el_mes_por_cobrar_su_vencimiento_y_el_dia_de_pago_se_corren_juntos(string $inicio, string $fin, string $nuevo, string $finMes): void
+    {
+        $r = $this->politica->proyectarCalendario(self::MESES, $inicio, $fin, '2027-01-22', 23,
+            ['numero_periodo' => 2, 'vencimiento' => '2026-12-23', 'saldo' => 60.0]);
+        $this->assertSame(2, $r['periodo']['numero']);
+        $this->assertTrue($r['mes_completo']);
+        $this->assertSame([$nuevo, $finMes], [$r['periodo']['inicio_nuevo'], $r['periodo']['fin_nuevo']]);
+        $this->assertSame($nuevo, $r['cuota_por_cobrar']['vencimiento_nuevo']);
+        $this->assertSame((int) substr($nuevo, 8), $r['dia_pago_nuevo']);
+    }
+
+    public static function semanasCongeladas(): array
+    {
+        return [
+            'lunes a viernes entre dos meses' => ['2026-12-21', '2026-12-25', '2026-12-28', '2027-01-27'],
+            'semana completa entre dos meses' => ['2026-12-21', '2026-12-27', '2026-12-30', '2027-01-29'],
+            'desde el inicio del mes nuevo' => ['2026-12-23', '2026-12-27', '2026-12-28', '2027-01-27'],
+        ];
+    }
+
+    public function test_congelar_a_mitad_de_un_mes_pagado_solo_lo_alarga(): void
+    {
+        $r = $this->politica->proyectarCalendario([self::MESES[0]], '2026-12-01', '2026-12-05', '2026-12-22', 23);
+        $this->assertFalse($r['mes_completo']);
+        $this->assertSame(['2026-11-23', '2026-12-27'], [$r['periodo']['inicio_nuevo'], $r['periodo']['fin_nuevo']]);
+        $this->assertSame('2026-12-28', $r['siguiente_mes']);
+        $this->assertSame(28, $r['dia_pago_nuevo']);
+        $this->assertNull($r['cuota_por_cobrar']);
+    }
+
+    public function test_con_cuota_ya_programada_el_cobro_conserva_su_fecha(): void
+    {
+        $r = $this->politica->proyectarCalendario(self::MESES, '2026-12-21', '2026-12-25', '2027-01-22', 23, null, '2026-12-23');
+        $this->assertSame('2026-12-23', $r['cobro_programado']);
+        $this->assertSame(23, $r['dia_pago_nuevo']);
+    }
 }
